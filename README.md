@@ -1,6 +1,6 @@
 # Redactly
 
-Redactly is a local-first document redaction tool. It detects common sensitive patterns, highlights individual occurrences, and lets you redact only the matches you select.
+Redactly is a local-first document redaction tool with an additional authorized, passive website security assessment module. It detects common sensitive patterns, highlights individual occurrences, and lets you redact only the matches you select.
 
 ## Features
 
@@ -11,8 +11,11 @@ Redactly is a local-first document redaction tool. It detects common sensitive p
 - Selective redaction that preserves all unselected text and punctuation.
 - Original/redacted preview, copy, plain-text download, and configurable replacement labels.
 - `.txt` and selectable-text `.pdf` upload, session-only processing summaries, responsive layout, and dark/light appearance.
-- PDF text extraction in the browser using PDF.js; PDF files themselves never reach the Flask analyzer.
+- PDF.js page previews with navigation and zoom, side-by-side original/redacted pages, and permanent redacted PDF downloads.
+- PDF text extraction and page rendering happen in the browser; PDF files themselves never reach the Flask analyzer.
 - Flask analyzer bound to `127.0.0.1`; document text is held in memory and is not stored or logged by the application.
+- Authorized website assessments for security headers, TLS, cookies, HTTPS redirects, homepage mixed-content references, and the standard public `robots.txt` and `sitemap.xml` endpoints.
+- Session-only scan history with JSON and PDF assessment reports. The scanner is disabled until exact authorized domains are configured.
 
 ## Technology
 
@@ -20,6 +23,7 @@ Redactly is a local-first document redaction tool. It detects common sensitive p
 - Tailwind CSS and custom responsive styles
 - Lucide React icons
 - Python, Flask, and Python regular expressions
+- Python standard-library HTTP, TLS, DNS, and IP-address validation for the passive website scanner
 
 ## Requirements
 
@@ -49,7 +53,7 @@ Open two terminals in the project directory.
 Terminal 1 — local analyzer:
 
 ```powershell
-python server\app.py
+python -m server.app
 ```
 
 Terminal 2 — React development server:
@@ -60,7 +64,11 @@ npm run dev
 
 Open the local URL printed by Vite (normally `http://localhost:5173`). Vite proxies `/api` requests to Flask on `127.0.0.1:5000`. The Flask API can be checked at `http://127.0.0.1:5000/api/health`.
 
-To enable Google account sign-in, create a Google OAuth 2.0 Web Client ID and add the Vite origin (`http://localhost:5173`) to its authorized JavaScript origins. Copy `.env.example` to `.env.local`, set both `VITE_GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_ID` to the client ID, and set a random `FLASK_SECRET_KEY`. Restart both services after changing the environment file. Google credentials are verified by Flask before a signed, HttpOnly session cookie is issued. The OAuth client secret is not needed for this sign-in flow and must never be placed in frontend configuration. Local mode remains available without Google configuration.
+To enable Google account sign-in, create a Google OAuth 2.0 Web Client ID and add the Vite origin (`http://localhost:5173`) to its authorized JavaScript origins. If you also run Vite with `127.0.0.1`, add `http://127.0.0.1:5173` as a separate authorized origin. Copy `.env.example` to `.env.local`, set both `VITE_GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_ID` to the client ID, and set a random `FLASK_SECRET_KEY`. Restart both services after changing the environment file. Google credentials are verified by Flask before a signed, HttpOnly session cookie is issued. The OAuth client secret is not needed for this sign-in flow and must never be placed in frontend configuration. Local mode remains available without Google configuration.
+
+To enable the Website Security Scanner, set `SCANNER_ALLOWED_HOSTS` in `.env.local` to a comma-separated list of exact public hostnames you own or are authorized to assess, for example `example.com,www.example.com`. Wildcards are not supported; an empty value disables scanning. The scanner also requires an explicit authorization confirmation for every assessment. Without Firecrawl, it makes at most six sequential GET requests, with a 512 KiB response limit, to the homepage and standard public metadata endpoints. It uses certificate-verifying TLS, pins each connection to a validated public DNS address, blocks private/reserved addresses, and does not follow cross-host or HTTPS-to-HTTP redirects.
+
+Optional Firecrawl page mapping is off by default and requires `FIRECRAWL_API_KEY` in `.env.local`. The user must opt in on each scan. Firecrawl receives the verified starting origin and returns up to five same-host public URLs (sitemap use and subdomains are disabled); Redactly then checks the homepage and at most four additional discovered pages using its existing safe, pinned HTTP client. This mode is limited to ten local GET requests total plus one Firecrawl map API request. Firecrawl processes public site data, consumes Firecrawl credits, and its provider privacy/retention terms apply. The API key remains server-side. Neither page URLs nor response bodies nor cookie values are retained in scan results; page bodies are analyzed in memory only. Both modes avoid sensitive file paths, embedded resources, form submission, authentication, and exploit attempts. Scan summaries are kept in browser memory; the local Flask process retains job results in memory for up to 15 minutes to support progress polling.
 
 To create a production frontend bundle, run `npm run build`. Serve the generated `dist` directory with a static web server and run the local Flask service alongside it; configure that server to proxy `/api` to `127.0.0.1:5000`.
 
@@ -86,16 +94,20 @@ The original name and all other unselected content remain unchanged. Identical v
 
 ## Privacy and limitations
 
-PDF text extraction is done in the browser with PDF.js; the PDF file itself is not sent to Flask. Only the extracted text is sent to the local Flask process on the same machine for detection. Neither the browser UI nor the Flask app writes original text to persistent storage or application logs. Session history stores only aggregate counts and timestamps in page memory, and is cleared by refreshing or closing the tab. Do not expose the Flask service to a public network.
+PDF text extraction and page rendering are done in the browser with PDF.js; the PDF file itself is not sent to Flask. Only the extracted text is sent to the local Flask process on the same machine for detection. Redacted PDF downloads are rebuilt from rendered page images with the selected areas painted black; this permanently covers the source content but means the output PDF is not text-searchable. Image-only PDFs are not OCR processed. Neither the browser UI nor the Flask app writes original text to persistent storage or application logs. Session history stores only aggregate counts and timestamps in page memory, and is cleared by refreshing or closing the tab. Do not expose the Flask service to a public network.
 
 Detection is pattern-based and cannot identify every form of sensitive information. PDF support extracts selectable text only; scanned, image-only PDFs are not OCR processed. Phone number patterns are intentionally conservative and may miss uncommon formats. Aadhaar-like detection identifies a 12-digit number pattern only; it does not validate the number. Redaction is not a guarantee of anonymization, and users should inspect output and metadata before sharing.
+
+The website scanner is a limited snapshot of observable public responses, not a penetration test or security guarantee. It contacts only exact allowlisted hostnames after authorization confirmation. It does not fetch page-linked resources or inspect private/configuration paths. Response bodies and cookie values are not included in reports or saved by the application. Review findings in context before changing a production site.
 
 > Redactly helps identify common sensitive information patterns but does not guarantee complete anonymization or legal compliance. Always review the redacted document before sharing.
 
 ## Tests
 
-Run backend detection and API validation tests with:
+Run frontend tests, backend detection/API/scanner tests, and a production build with:
 
 ```powershell
+npm test
 python -m unittest discover -s tests -v
+npm run build
 ```

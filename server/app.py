@@ -10,12 +10,31 @@ from google.auth.exceptions import TransportError
 from google.auth.transport.requests import Request as GoogleRequest
 from google.oauth2 import id_token
 
+from server.security_scanner import ALLOWED_CATEGORIES
+from server.security_scanner.jobs import (
+    ScanJobCapacityError,
+    get_scan_job,
+    start_scan_job,
+)
+from server.security_scanner.url_validator import (
+    ScanTargetDenied,
+    ScanURLValidationError,
+    ScannerNotConfigured,
+    validate_scan_target,
+)
+
 load_dotenv(Path(__file__).resolve().parent.parent / ".env.local")
 app = Flask(__name__)
 app.config["SECRET_KEY"] = os.environ.get("FLASK_SECRET_KEY") or secrets.token_urlsafe(32)
 app.config["GOOGLE_CLIENT_ID"] = os.environ.get("GOOGLE_CLIENT_ID") or os.environ.get("VITE_GOOGLE_CLIENT_ID")
 app.config["SESSION_COOKIE_HTTPONLY"] = True
 app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
+app.config["SCANNER_ALLOWED_HOSTS"] = [
+    host.strip()
+    for host in os.environ.get("SCANNER_ALLOWED_HOSTS", "").split(",")
+    if host.strip()
+]
+app.config["FIRECRAWL_API_KEY"] = os.environ.get("FIRECRAWL_API_KEY", "").strip()
 CORS(
     app,
     resources={r"/api/*": {"origins": ["http://127.0.0.1:5173", "http://localhost:5173"]}},
@@ -170,6 +189,66 @@ def analyze():
         return jsonify({"error": "Custom keywords must be a list of strings."}), 400
     matches = detect_sensitive_items(text, keywords)
     return jsonify({"matches": matches, "total": len(matches)})
+
+
+@app.post("/api/security/scan")
+def security_scan():
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return jsonify({"error": "Provide scan options as a JSON object."}), 400
+    if payload.get("authorized") is not True:
+        return jsonify({"error": "Confirm that you own this website or are explicitly authorized to assess it."}), 403
+    categories = payload.get("categories")
+    if (not isinstance(categories, list) or not categories
+            or any(not isinstance(category, str) or category not in ALLOWED_CATEGORIES for category in categories)):
+        return jsonify({"error": "Select one or more supported safe assessment categories."}), 400
+    use_firecrawl = payload.get("use_firecrawl", False)
+    if not isinstance(use_firecrawl, bool):
+        return jsonify({"error": "Firecrawl enrichment must be enabled or disabled."}), 400
+    if use_firecrawl and not app.config["FIRECRAWL_API_KEY"]:
+        return jsonify({"error": "Firecrawl is not configured. Set FIRECRAWL_API_KEY in .env.local and restart Flask."}), 503
+    try:
+        validate_scan_target(
+            payload.get("url"),
+            app.config["SCANNER_ALLOWED_HOSTS"],
+        )
+    except ScannerNotConfigured as error:
+        return jsonify({"error": str(error)}), 503
+    except ScanTargetDenied as error:
+        return jsonify({"error": str(error)}), 403
+    except ScanURLValidationError as error:
+        return jsonify({"error": str(error)}), 400
+    try:
+        job = start_scan_job(
+            payload.get("url"),
+            payload.get("authorized"),
+            categories,
+            app.config["SCANNER_ALLOWED_HOSTS"],
+            use_firecrawl=use_firecrawl,
+            firecrawl_api_key=app.config["FIRECRAWL_API_KEY"] if use_firecrawl else None,
+        )
+    except ScanJobCapacityError as error:
+        return jsonify({"error": str(error)}), 429
+    response = jsonify({
+        "scan_id": job["scan_id"],
+        "status": job["status"],
+        "status_url": f"/api/security/scan/status/{job['scan_id']}",
+    })
+    response.status_code = 202
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@app.get("/api/security/scan/status/<scan_id>")
+def security_scan_status(scan_id):
+    if not re.fullmatch(r"[a-f0-9]{32}", scan_id):
+        return jsonify({"error": "Scan not found or expired."}), 404
+    job = get_scan_job(scan_id)
+    if not job:
+        return jsonify({"error": "Scan not found or expired."}), 404
+    response = jsonify(job)
+    response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 @app.errorhandler(413)

@@ -7,13 +7,18 @@ import {
 } from 'lucide-react'
 import { applyRedactions } from './redaction.js'
 import { extractPdfText } from './pdfText.js'
+import { createRedactedPdf } from './pdfRedaction.js'
+import PdfPagePreview from './PdfPagePreview.jsx'
+import SecurityScanner from './SecurityScanner.jsx'
 
 const DISCLAIMER = 'Redactly helps identify common sensitive information patterns but does not guarantee complete anonymization or legal compliance. Always review the redacted document before sharing.'
 const DEFAULT_REPLACEMENT = '[REDACTED]'
 const navigation = [
   { id: 'dashboard', label: 'Dashboard', icon: Activity },
   { id: 'redact', label: 'Redact document', icon: ScanSearch },
+  { id: 'security', label: 'Website Security Scanner', icon: ShieldCheck },
   { id: 'history', label: 'History', icon: History },
+  { id: 'security-history', label: 'Scan History', icon: ClipboardCheck },
 ]
 
 function formatBytes(bytes) {
@@ -66,7 +71,10 @@ function App() {
   const [replacementType, setReplacementType] = useState(DEFAULT_REPLACEMENT)
   const [customReplacement, setCustomReplacement] = useState('')
   const [redactedText, setRedactedText] = useState('')
+  const [pdfFile, setPdfFile] = useState(null)
   const [history, setHistory] = useState([])
+  const [securityHistory, setSecurityHistory] = useState([])
+  const [securityResult, setSecurityResult] = useState(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -195,6 +203,7 @@ function App() {
     setMatches([])
     setSelected([])
     setRedactedText('')
+    setPdfFile(null)
     setError('')
     setDocumentSource('Plain text document')
   }
@@ -302,6 +311,7 @@ function App() {
     setMatches([])
     setSelected([])
     setRedactedText('')
+    setPdfFile(null)
     setError('')
     setDocumentSource('Plain text document')
     if (fileInput.current) fileInput.current.value = ''
@@ -337,6 +347,26 @@ function App() {
     showNotice('Your redacted document has been downloaded.')
   }
 
+  async function downloadRedactedPdf() {
+    if (!pdfFile) return
+    setBusy(true)
+    setError('')
+    try {
+      const bytes = await createRedactedPdf(pdfFile.bytes, pdfFile.pageLayouts, matches, selected)
+      const url = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }))
+      const anchor = document.createElement('a')
+      anchor.href = url
+      anchor.download = `${pdfFile.name.replace(/\.pdf$/i, '')}-redacted.pdf`
+      anchor.click()
+      URL.revokeObjectURL(url)
+      showNotice('Your redacted PDF has been downloaded.')
+    } catch (downloadError) {
+      setError(downloadError.message || 'The redacted PDF could not be created.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
   async function uploadFile(event) {
     const file = event.target.files?.[0]
     if (!file) return
@@ -347,7 +377,7 @@ function App() {
       return
     }
     if (file.size > 5 * 1024 * 1024) {
-      setError('This file is larger than 5 MB. Choose a smaller text file.')
+      setError('This file is larger than 5 MB. Choose a smaller document.')
       event.target.value = ''
       return
     }
@@ -356,15 +386,24 @@ function App() {
     try {
       let contents
       let source
+      let uploadedPdf = null
       if (extension === 'pdf') {
-        const extracted = await extractPdfText(await file.arrayBuffer())
+        const bytes = new Uint8Array(await file.arrayBuffer())
+        const extracted = await extractPdfText(bytes)
         contents = extracted.text
         source = `PDF text · ${extracted.pages} page${extracted.pages === 1 ? '' : 's'}`
+        uploadedPdf = {
+          name: file.name,
+          bytes,
+          pages: extracted.pages,
+          pageLayouts: extracted.pageLayouts,
+        }
       } else {
         contents = await file.text()
         source = 'Plain text file'
       }
       updateText(contents)
+      setPdfFile(uploadedPdf)
       setDocumentSource(source)
       showNotice(`${file.name} loaded · ${formatBytes(file.size)}`)
     } catch (fileError) {
@@ -395,8 +434,23 @@ function App() {
     localStorage.removeItem('redactly-session')
     localStorage.removeItem('redactly-account-name')
     setAccountName('Redactly user')
+    setSecurityHistory([])
+    setSecurityResult(null)
     setSignedIn(false)
     setPage('dashboard')
+  }
+
+  function recordSecurityResult(result) {
+    setSecurityResult(result)
+    setSecurityHistory((previous) => [
+      result,
+      ...previous.filter((item) => item.scan_id !== result.scan_id),
+    ].slice(0, 20))
+  }
+
+  function openSecurityResult(result) {
+    setSecurityResult(result)
+    navigate('security')
   }
 
   function navigate(id) {
@@ -502,7 +556,12 @@ function App() {
       <main className="main-area">
         <header className="topbar">
           <button className="icon-button mobile-menu-button" aria-label="Open navigation" onClick={() => setMobileMenu(true)}><Menu size={20} /></button>
-          <div className="breadcrumb"><span>Workspace</span><span className="crumb-slash">/</span><strong>{page === 'redact' ? 'Redact document' : page.charAt(0).toUpperCase() + page.slice(1)}</strong></div>
+          <div className="breadcrumb"><span>Workspace</span><span className="crumb-slash">/</span><strong>{
+            page === 'redact' ? 'Redact document'
+              : page === 'security' ? 'Website Security Scanner'
+                : page === 'security-history' ? 'Scan History'
+                  : page.charAt(0).toUpperCase() + page.slice(1)
+          }</strong></div>
           <div className="topbar-right">
             <div className="secure-pill"><span className="status-dot" /> <span>Secure session</span></div>
             <button className="icon-button theme-button" aria-label={darkMode ? 'Switch to light mode' : 'Switch to dark mode'} onClick={() => setDarkMode((value) => !value)}>{darkMode ? <Sun size={16} /> : <Moon size={16} />}</button>
@@ -553,6 +612,10 @@ function App() {
                   </button>
                 </div>
               </section>
+
+              {pdfFile && redactedText === '' && (
+                <PdfPagePreview pdfFile={pdfFile} matches={matches} selected={selected} />
+              )}
 
               <details className="settings-card">
                 <summary><div className="settings-summary"><span className="settings-icon"><Fingerprint size={17} /></span><span><strong>Advanced detection settings</strong><small>Custom keywords and redaction format</small></span></div><ChevronDown size={17} className="details-chevron" /></summary>
@@ -635,24 +698,48 @@ function App() {
                     <span className="complete-badge"><Check size={14} /> Redaction complete</span>
                   </div>
                   <div className="preview-card">
-                    <div className="comparison-toggle">
-                      <button className={mobileCompare === 'original' ? 'selected' : ''} onClick={() => setMobileCompare('original')}>Original</button>
-                      <button className={mobileCompare === 'redacted' ? 'selected' : ''} onClick={() => setMobileCompare('redacted')}>Redacted</button>
-                    </div>
-                    <div className="comparison-grid">
-                      <div className={`comparison-pane ${mobileCompare === 'original' ? 'mobile-visible' : ''}`}>
-                        <div className="pane-title"><span><FileText size={15} /> Original document</span><small>Unchanged source</small></div>
-                        <pre>{highlightText(text, matches)}</pre>
-                      </div>
-                      <div className={`comparison-pane redacted-pane ${mobileCompare === 'redacted' ? 'mobile-visible' : ''}`}>
-                        <div className="pane-title"><span><ShieldCheck size={15} /> Redacted document</span><small>{selected.length} item{selected.length === 1 ? '' : 's'} removed</small></div>
-                        <pre>{redactedText}</pre>
-                      </div>
-                    </div>
-                    <div className="preview-actions">
-                      <span><LockKeyhole size={14} /> This preview is only held in this browser session.</span>
-                      <div><button className="button button-quiet" onClick={clearDocument}><Trash2 size={15} /> Reset</button><button className="button button-secondary" onClick={copyRedacted}><Clipboard size={15} /> Copy text</button><button className="button button-primary" onClick={downloadText}><ArrowDownToLine size={15} /> Download .txt</button></div>
-                    </div>
+                    {pdfFile ? (
+                      <>
+                        <PdfPagePreview
+                          pdfFile={pdfFile}
+                          matches={matches}
+                          selected={selected}
+                          showComparison
+                          mobileCompare={mobileCompare}
+                          setMobileCompare={setMobileCompare}
+                        />
+                        <div className="preview-actions">
+                          <span><LockKeyhole size={14} /> Output pages are flattened so removed text cannot be extracted.</span>
+                          <div>
+                            <button className="button button-quiet" onClick={clearDocument}><Trash2 size={15} /> Reset</button>
+                            <button className="button button-primary" disabled={busy} onClick={downloadRedactedPdf}>
+                              {busy ? <><span className="spinner" /> Creating PDF…</> : <><ArrowDownToLine size={15} /> Download redacted PDF</>}
+                            </button>
+                          </div>
+                        </div>
+                      </>
+                    ) : (
+                      <>
+                        <div className="comparison-toggle">
+                          <button className={mobileCompare === 'original' ? 'selected' : ''} onClick={() => setMobileCompare('original')}>Original</button>
+                          <button className={mobileCompare === 'redacted' ? 'selected' : ''} onClick={() => setMobileCompare('redacted')}>Redacted</button>
+                        </div>
+                        <div className="comparison-grid">
+                          <div className={`comparison-pane ${mobileCompare === 'original' ? 'mobile-visible' : ''}`}>
+                            <div className="pane-title"><span><FileText size={15} /> Original document</span><small>Unchanged source</small></div>
+                            <pre>{highlightText(text, matches)}</pre>
+                          </div>
+                          <div className={`comparison-pane redacted-pane ${mobileCompare === 'redacted' ? 'mobile-visible' : ''}`}>
+                            <div className="pane-title"><span><ShieldCheck size={15} /> Redacted document</span><small>{selected.length} item{selected.length === 1 ? '' : 's'} removed</small></div>
+                            <pre>{redactedText}</pre>
+                          </div>
+                        </div>
+                        <div className="preview-actions">
+                          <span><LockKeyhole size={14} /> This preview is only held in this browser session.</span>
+                          <div><button className="button button-quiet" onClick={clearDocument}><Trash2 size={15} /> Reset</button><button className="button button-secondary" onClick={copyRedacted}><Clipboard size={15} /> Copy text</button><button className="button button-primary" onClick={downloadText}><ArrowDownToLine size={15} /> Download .txt</button></div>
+                        </div>
+                      </>
+                    )}
                   </div>
                   <div className="preview-redact-again"><button className="text-button" onClick={() => setRedactedText('')}>Adjust selection and redact again <ArrowRight size={14} /></button></div>
                   <div className="report-card">
@@ -664,6 +751,18 @@ function App() {
               )}
               <div className="disclaimer"><Info size={15} /><p>{DISCLAIMER}</p></div>
             </section>
+          )}
+
+          {(page === 'security' || page === 'security-history') && (
+            <SecurityScanner
+              view={page === 'security-history' ? 'history' : 'scanner'}
+              currentResult={securityResult}
+              history={securityHistory}
+              onComplete={recordSecurityResult}
+              onOpenResult={openSecurityResult}
+              onClearResult={() => setSecurityResult(null)}
+              onNavigate={navigate}
+            />
           )}
 
           {page === 'dashboard' && (
@@ -746,8 +845,9 @@ function App() {
               <div className="policy-list">
                 <article><span className="policy-number">01</span><div><h2>What happens to document content?</h2><p>When you analyze text, your browser sends it to the Flask API listening on <code>127.0.0.1</code> on this machine. The service processes it in memory and returns match locations. It does not write document text to files, a database, or application logs.</p></div></article>
                 <article><span className="policy-number">02</span><div><h2>What stays in this browser session?</h2><p>Document text, detected results, selections, and redacted output stay in the current page’s memory. Processing history keeps only timestamps and aggregate counts. Reloading or closing the tab clears this session data.</p></div></article>
-                <article><span className="policy-number">03</span><div><h2>Files and downloads</h2><p>Text files are read by your browser. PDF text is extracted locally in your browser, then analyzed by the local service; image-only PDFs are not OCR processed. A download is created by your browser only when you choose to save the redacted text. No content is uploaded to cloud storage.</p></div></article>
+                <article><span className="policy-number">03</span><div><h2>Files and downloads</h2><p>Text files are read by your browser. PDF text is extracted locally in your browser, then analyzed by the local service; image-only PDFs are not OCR processed. A download is created by your browser only when you choose to save redacted text, a flattened PDF, or a security assessment report. No document is uploaded to cloud storage.</p></div></article>
                 <article><span className="policy-number">04</span><div><h2>Limits and your responsibility</h2><p>Pattern detection can miss sensitive information or flag something incorrectly. Redaction removes only the detected occurrences you select. Review the final document carefully before sharing, and do not rely on this tool as a legal compliance guarantee.</p></div></article>
+                <article><span className="policy-number">05</span><div><h2>Website Security Scanner</h2><p>The scanner is disabled until exact authorized public hostnames are configured by the local operator. The standard assessment makes at most six passive GET requests, with a 512 KiB response limit, to the homepage and standard public metadata endpoints. An optional Firecrawl page map is off by default and requires your per-scan consent; it sends the verified site origin to Firecrawl, which processes public site data and may use credits. Redactly then checks at most four additional pages on the exact same hostname using its safety-checked local client. Firecrawl's privacy and retention terms apply. Neither mode authenticates, submits forms, follows cross-host or HTTPS-to-HTTP redirects, or probes sensitive file paths. Response bodies, page URLs, and cookie values are not retained in scan results or reports. Scan summaries remain in browser memory and the local Flask process for up to 15 minutes to support progress polling; Redactly does not write scan summaries to local disk.</p></div></article>
               </div>
               <div className="disclaimer"><Info size={15} /><p>{DISCLAIMER}</p></div>
             </section>
