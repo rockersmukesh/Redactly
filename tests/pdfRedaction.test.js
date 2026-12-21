@@ -92,3 +92,41 @@ test('does not map matches when a page has no document text offset', () => {
     [],
   )
 })
+
+test('draws white wipe and asterisks or custom replacement text on PDF canvas', () => {
+  const fills = []
+  const texts = []
+  const context = {
+    font: '',
+    fillStyle: '',
+    textBaseline: '',
+    save() {},
+    restore() {},
+    translate() {},
+    rotate() {},
+    beginPath() {},
+    rect() {},
+    clip() {},
+    fillRect(...rectangle) { fills.push({ color: this.fillStyle, rect: rectangle }) },
+    fillText(label, x, y) { texts.push({ label, x, y, color: this.fillStyle }) },
+    measureText(text) { return { width: text.length * 6 } },
+  }
+  const pdfjs = { Util: { transform: (_viewportTransform, itemTransform) => itemTransform } }
+  const viewport = { transform: [1, 0, 0, 1, 0, 0], scale: 1 }
+  const item = { transform: [10, 0, 0, 10, 50, 100], width: 60, sourceLength: 6, fontName: 'font' }
+  const styles = { font: { ascent: 0.8, descent: -0.2, fontFamily: 'sans-serif' } }
+  const segments = [{ item, matchId: 'm1', category: 'email', from: 0, to: 5 }]
+
+  drawPdfRedactions(context, pdfjs, viewport, styles, segments, { mode: 'asterisks' })
+  assert.equal(fills[0].color, '#fff')
+  assert.equal(texts[0].label, '*****')
+
+  fills.length = 0
+  texts.length = 0
+  drawPdfRedactions(context, pdfjs, viewport, styles, segments, {
+    mode: 'custom',
+    replacement: (m) => (m.category === 'email' ? '[EMAIL]' : '[REDACTED]'),
+  })
+  assert.equal(fills[0].color, '#fff')
+  assert.equal(texts[0].label, '[EMAIL]')
+})

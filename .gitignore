@@ -5,3 +5,5 @@ __pycache__/
 *.py[cod]
 .env.local
 .vercel
+instance/
+client_secret*.json

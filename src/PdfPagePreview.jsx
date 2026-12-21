@@ -9,6 +9,8 @@ export default function PdfPagePreview({
   showComparison = false,
   mobileCompare = 'redacted',
   setMobileCompare,
+  pdfMaskMode = 'blackbox',
+  pdfReplacement = '[REDACTED]',
 }) {
   const [pageNumber, setPageNumber] = useState(1)
   const [zoom, setZoom] = useState(1)
@@ -33,6 +35,7 @@ export default function PdfPagePreview({
       showComparison ? matches : [],
       showComparison ? selected : [],
       1.4 * zoom,
+      { mode: pdfMaskMode, replacement: pdfReplacement },
     )
       .then((result) => {
         if (active) setRendered(result)
@@ -44,7 +47,7 @@ export default function PdfPagePreview({
         if (active) setLoading(false)
       })
     return () => { active = false }
-  }, [pdfFile, pageNumber, zoom, matches, selected, showComparison])
+  }, [pdfFile, pageNumber, zoom, matches, selected, showComparison, pdfMaskMode, pdfReplacement])
 
   function changePage(value) {
     if (!Number.isInteger(value)) return

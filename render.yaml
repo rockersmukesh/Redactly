@@ -13,7 +13,5 @@ services:
         sync: false
       - key: ALLOWED_ORIGINS
         sync: false
-      - key: SCANNER_ALLOWED_HOSTS
-        sync: false
-      - key: FIRECRAWL_API_KEY
+      - key: DATABASE_URL
         sync: false

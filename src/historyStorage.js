@@ -5,9 +5,9 @@ function isRecord(value) {
 export function getHistoryOwner(storage) {
   const session = storage.getItem('redactly-session')
   if (session === 'local') return 'local'
-  if (session === 'google') {
+  if (session === 'google' || session === 'account') {
     const accountId = storage.getItem('redactly-account-id')
-    return accountId ? `google:${accountId}` : null
+    return accountId ? `${session}:${accountId}` : null
   }
   return null
 }
@@ -28,15 +28,15 @@ export function isProcessingHistoryEntry(entry) {
     && entry.status === 'Complete'
 }
 
-export function isSecurityHistoryEntry(entry) {
+export function isMetadataHistoryEntry(entry) {
   return isRecord(entry)
-    && typeof entry.scan_id === 'string'
-    && typeof entry.target_domain === 'string'
-    && typeof entry.scan_date === 'string'
-    && isRecord(entry.summary)
-    && Number.isFinite(entry.summary.score)
-    && isRecord(entry.summary.severity_counts)
-    && Array.isArray(entry.findings)
+    && typeof entry.id === 'string'
+    && typeof entry.fileName === 'string'
+    && typeof entry.fileType === 'string'
+    && typeof entry.date === 'string'
+    && Number.isFinite(entry.foundCount)
+    && Number.isFinite(entry.removedCount)
+    && typeof entry.verifiedClean === 'boolean'
 }
 
 export function loadHistory(storage, key, isValidEntry) {

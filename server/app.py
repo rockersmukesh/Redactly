@@ -3,39 +3,43 @@ import os
 import secrets
 from pathlib import Path
 
+import psycopg2
 from dotenv import load_dotenv
 from flask import Flask, jsonify, request, session
 from flask_cors import CORS
 from google.auth.exceptions import TransportError
 from google.auth.transport.requests import Request as GoogleRequest
 from google.oauth2 import id_token
+from werkzeug.security import check_password_hash, generate_password_hash
 
-from server.security_scanner import ALLOWED_CATEGORIES
-from server.security_scanner.jobs import (
-    ScanJobCapacityError,
-    get_scan_job,
-    start_scan_job,
-)
-from server.security_scanner.url_validator import (
-    ScanTargetDenied,
-    ScanURLValidationError,
-    ScannerNotConfigured,
-    validate_scan_target,
+from server.db import (
+    DatabaseNotConfigured,
+    DuplicateEmailError,
+    check_db_health,
+    create_user,
+    get_user_by_email,
+    init_db,
+    touch_user_login,
+    upsert_google_user,
 )
 
 load_dotenv(Path(__file__).resolve().parent.parent / ".env.local")
 app = Flask(__name__)
 app.config["SECRET_KEY"] = os.environ.get("FLASK_SECRET_KEY") or secrets.token_urlsafe(32)
 app.config["GOOGLE_CLIENT_ID"] = os.environ.get("GOOGLE_CLIENT_ID") or os.environ.get("VITE_GOOGLE_CLIENT_ID")
+app.config["DATABASE_URL"] = os.environ.get("DATABASE_URL", "").strip()
 app.config["SESSION_COOKIE_HTTPONLY"] = True
 app.config["SESSION_COOKIE_SAMESITE"] = "None"
 app.config["SESSION_COOKIE_SECURE"] = bool(os.environ.get("RENDER"))
-app.config["SCANNER_ALLOWED_HOSTS"] = [
-    host.strip()
-    for host in os.environ.get("SCANNER_ALLOWED_HOSTS", "").split(",")
-    if host.strip()
-]
-app.config["FIRECRAWL_API_KEY"] = os.environ.get("FIRECRAWL_API_KEY", "").strip()
+
+_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+if app.config["DATABASE_URL"]:
+    try:
+        init_db(app.config["DATABASE_URL"])
+    except Exception:
+        # Leave startup non-fatal; auth routes return a clear 503 until DB is reachable.
+        pass
 allowed_origins = [
     origin.strip()
     for origin in os.environ.get("ALLOWED_ORIGINS", "").split(",")
@@ -125,7 +129,11 @@ def detect_sensitive_items(text, custom_keywords=None):
 
 @app.get("/api/health")
 def health():
-    return jsonify({"status": "ok", "service": "Redactly local analyzer"})
+    return jsonify({
+        "status": "ok",
+        "service": "Redactly local analyzer",
+        "database": check_db_health(app.config["DATABASE_URL"]),
+    })
 
 
 @app.get("/api/auth/session")
@@ -163,10 +171,109 @@ def google_auth():
     if claims.get("email_verified") is not True:
         return jsonify({"error": "Sign in with a Google account that has a verified email address."}), 401
 
+    display_name = claims.get("name") if isinstance(claims.get("name"), str) else email
     user = {
         "id": subject,
-        "email": email,
-        "name": claims.get("name") if isinstance(claims.get("name"), str) else email,
+        "email": email.strip().lower(),
+        "name": display_name,
+        "provider": "google",
+    }
+    if app.config["DATABASE_URL"]:
+        try:
+            saved = upsert_google_user(
+                app.config["DATABASE_URL"],
+                subject,
+                display_name,
+                email,
+            )
+            user["id"] = saved["id"]
+            user["email"] = saved["email"]
+            user["name"] = saved["name"]
+        except psycopg2.Error:
+            return jsonify({"error": "Could not save your Google account to PostgreSQL. Ensure PostgreSQL is running."}), 503
+    session.clear()
+    session["user"] = user
+    return jsonify({"authenticated": True, "user": user})
+
+
+@app.post("/api/auth/register")
+def auth_register():
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return jsonify({"error": "Provide registration details as JSON."}), 400
+    name = payload.get("name")
+    email = payload.get("email")
+    password = payload.get("password")
+
+    if not isinstance(name, str) or not name.strip():
+        return jsonify({"error": "Enter your name."}), 400
+    if not isinstance(email, str) or not _EMAIL_RE.match(email.strip()):
+        return jsonify({"error": "Enter a valid email address."}), 400
+    if not isinstance(password, str) or len(password) < 6:
+        return jsonify({"error": "Password must be at least 6 characters."}), 400
+
+    clean_name = name.strip()
+    clean_email = email.strip().lower()
+    password_hash = generate_password_hash(password)
+
+    try:
+        record = create_user(app.config["DATABASE_URL"], clean_name, clean_email, password_hash)
+    except DatabaseNotConfigured as error:
+        return jsonify({"error": str(error)}), 503
+    except DuplicateEmailError:
+        return jsonify({"error": "An account with this email already exists. Try logging in instead."}), 409
+    except psycopg2.Error:
+        return jsonify({"error": "Could not connect to PostgreSQL. Check DATABASE_URL and ensure PostgreSQL is running."}), 503
+
+    user = {
+        "id": record["id"],
+        "email": record["email"],
+        "name": record["name"],
+        "provider": "account",
+    }
+    session.clear()
+    session["user"] = user
+    return jsonify({"authenticated": True, "user": user}), 201
+
+
+@app.post("/api/auth/login")
+def auth_login():
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return jsonify({"error": "Provide login details as JSON."}), 400
+    email = payload.get("email")
+    password = payload.get("password")
+
+    if not isinstance(email, str) or not _EMAIL_RE.match(email.strip()):
+        return jsonify({"error": "Enter a valid email address."}), 400
+    if not isinstance(password, str) or not password:
+        return jsonify({"error": "Enter your password."}), 400
+
+    clean_email = email.strip().lower()
+    try:
+        record = get_user_by_email(app.config["DATABASE_URL"], clean_email)
+    except DatabaseNotConfigured as error:
+        return jsonify({"error": str(error)}), 503
+    except psycopg2.Error:
+        return jsonify({"error": "Could not connect to PostgreSQL. Check DATABASE_URL and ensure PostgreSQL is running."}), 503
+
+    if not record:
+        return jsonify({"error": "Invalid email or password."}), 401
+    if not record.get("password_hash"):
+        return jsonify({"error": "This account uses Google Sign-In. Click Continue with Google to sign in."}), 401
+    if not check_password_hash(record["password_hash"], password):
+        return jsonify({"error": "Invalid email or password."}), 401
+
+    try:
+        touch_user_login(app.config["DATABASE_URL"], record["id"])
+    except psycopg2.Error:
+        pass
+
+    user = {
+        "id": record["id"],
+        "email": record["email"],
+        "name": record["name"],
+        "provider": "account",
     }
     session.clear()
     session["user"] = user
@@ -192,66 +299,6 @@ def analyze():
         return jsonify({"error": "Custom keywords must be a list of strings."}), 400
     matches = detect_sensitive_items(text, keywords)
     return jsonify({"matches": matches, "total": len(matches)})
-
-
-@app.post("/api/security/scan")
-def security_scan():
-    payload = request.get_json(silent=True)
-    if not isinstance(payload, dict):
-        return jsonify({"error": "Provide scan options as a JSON object."}), 400
-    if payload.get("authorized") is not True:
-        return jsonify({"error": "Confirm that you own this website or are explicitly authorized to assess it."}), 403
-    categories = payload.get("categories")
-    if (not isinstance(categories, list) or not categories
-            or any(not isinstance(category, str) or category not in ALLOWED_CATEGORIES for category in categories)):
-        return jsonify({"error": "Select one or more supported safe assessment categories."}), 400
-    use_firecrawl = payload.get("use_firecrawl", False)
-    if not isinstance(use_firecrawl, bool):
-        return jsonify({"error": "Firecrawl enrichment must be enabled or disabled."}), 400
-    if use_firecrawl and not app.config["FIRECRAWL_API_KEY"]:
-        return jsonify({"error": "Firecrawl is not configured. Set FIRECRAWL_API_KEY in .env.local and restart Flask."}), 503
-    try:
-        validate_scan_target(
-            payload.get("url"),
-            app.config["SCANNER_ALLOWED_HOSTS"],
-        )
-    except ScannerNotConfigured as error:
-        return jsonify({"error": str(error)}), 503
-    except ScanTargetDenied as error:
-        return jsonify({"error": str(error)}), 403
-    except ScanURLValidationError as error:
-        return jsonify({"error": str(error)}), 400
-    try:
-        job = start_scan_job(
-            payload.get("url"),
-            payload.get("authorized"),
-            categories,
-            app.config["SCANNER_ALLOWED_HOSTS"],
-            use_firecrawl=use_firecrawl,
-            firecrawl_api_key=app.config["FIRECRAWL_API_KEY"] if use_firecrawl else None,
-        )
-    except ScanJobCapacityError as error:
-        return jsonify({"error": str(error)}), 429
-    response = jsonify({
-        "scan_id": job["scan_id"],
-        "status": job["status"],
-        "status_url": f"/api/security/scan/status/{job['scan_id']}",
-    })
-    response.status_code = 202
-    response.headers["Cache-Control"] = "no-store"
-    return response
-
-
-@app.get("/api/security/scan/status/<scan_id>")
-def security_scan_status(scan_id):
-    if not re.fullmatch(r"[a-f0-9]{32}", scan_id):
-        return jsonify({"error": "Scan not found or expired."}), 404
-    job = get_scan_job(scan_id)
-    if not job:
-        return jsonify({"error": "Scan not found or expired."}), 404
-    response = jsonify(job)
-    response.headers["Cache-Control"] = "no-store"
-    return response
 
 
 @app.errorhandler(413)

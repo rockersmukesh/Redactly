@@ -1,9 +1,10 @@
 # Redactly
 
-Redactly is a local-first document redaction tool with an additional authorized, passive website security assessment module. It detects common sensitive patterns, highlights individual occurrences, and lets you redact only the matches you select.
+Redactly is a local-first document redaction tool with a 100% client-side **Metadata & Hidden Data Cleaner**. It detects common sensitive patterns, highlights individual occurrences, lets you redact only the matches you select, and strips hidden metadata or invisible Unicode characters directly in your browser.
 
 ## Features
 
+### Document Redaction
 - Email, Indian mobile, common international phone, landline, PAN, and Aadhaar-like number detection.
 - Case-insensitive custom keyword matching.
 - Unique match IDs and exact character offsets; repeated values are treated as separate occurrences.
@@ -14,16 +15,23 @@ Redactly is a local-first document redaction tool with an additional authorized,
 - PDF.js page previews with navigation and zoom, side-by-side original/redacted pages, and permanent redacted PDF downloads.
 - PDF text extraction and page rendering happen in the browser; PDF files themselves never reach the Flask analyzer.
 - Flask analyzer bound to `127.0.0.1`; document text is held in memory and is not stored or logged by the application.
-- Authorized website assessments for security headers, TLS, cookies, HTTPS redirects, homepage mixed-content references, and the standard public `robots.txt` and `sitemap.xml` endpoints.
-- Browser-local scan history with JSON and PDF assessment reports. The scanner is disabled until exact authorized domains are configured.
+
+### Metadata & Hidden Data Cleaner (100% Client-Side)
+- **Zero uploads:** files are inspected, cleaned, and re-scanned purely in browser memory using lazy-loaded libraries (`jszip`, `pdf-lib`, and `exifr`).
+- **Office documents (`.docx`, `.pptx`, `.xlsx`):** clears author, lastModifiedBy, company, manager, application, template, title, subject, keywords, description, dates, and custom properties in `docProps/core.xml`, `docProps/app.xml`, and `docProps/custom.xml`, plus optional removal of comments, tracked changes, and revision IDs (RSIDs).
+- **PDFs (`.pdf`):** clears Info dictionary fields (Title, Author, Subject, Keywords, Creator, Producer, creation/modification dates) and removes the embedded XMP metadata stream. Detects password-protected PDFs with a friendly error message.
+- **Images (`.jpg`, `.jpeg`, `.png`, `.webp`):** parses EXIF, GPS, XMP, IPTC, and ICC tags, flags GPS coordinates, warns about embedded Content Credentials (e.g., C2PA), displays a before/after preview, and re-encodes through HTML canvas to drop all embedded tags.
+- **Plain text & Markdown (`.txt`, `.md`):** detects and removes zero-width characters (`U+200B`, `U+200C`, `U+200D`, `U+2060`, `U+FEFF`) and other invisible Unicode (including high-risk bidi overrides), and normalizes non-breaking spaces.
+- **Post-clean verification:** re-scans every cleaned output and displays a green **Verified clean** summary before you share `<originalname>-cleaned.<ext>`.
+- **Demo samples:** ready-to-test files are included in the [`samples/`](samples/) directory.
 
 ## Technology
 
 - React and JavaScript with Vite
-- Tailwind CSS and custom responsive styles
+- Tailwind CSS and custom responsive styles (`#0b1020` dark theme)
 - Lucide React icons
+- JSZip, pdf-lib, PDF.js, and exifr (lazy-loaded client-side)
 - Python, Flask, and Python regular expressions
-- Python standard-library HTTP, TLS, DNS, and IP-address validation for the passive website scanner
 
 ## Requirements
 
@@ -64,13 +72,27 @@ npm run dev
 
 Open the local URL printed by Vite (normally `http://localhost:5173`). Vite proxies `/api` requests to Flask on `127.0.0.1:5000`. The Flask API can be checked at `http://127.0.0.1:5000/api/health`.
 
-To enable Google account sign-in, create a Google OAuth 2.0 Web Client ID and add the Vite origin (`http://localhost:5173`) to its authorized JavaScript origins. If you also run Vite with `127.0.0.1`, add `http://127.0.0.1:5173` as a separate authorized origin. Copy `.env.example` to `.env.local`, set both `VITE_GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_ID` to the client ID, and set a random `FLASK_SECRET_KEY`. Restart both services after changing the environment file. Google credentials are verified by Flask before a signed, HttpOnly session cookie is issued. The OAuth client secret is not needed for this sign-in flow and must never be placed in frontend configuration. Local mode remains available without Google configuration.
+To enable email/password **Register & Login** with **PostgreSQL**, create a database named `redactly` (for example via `createdb redactly` or pgAdmin), copy `.env.example` to `.env.local`, and set:
 
-To enable the Website Security Scanner, set `SCANNER_ALLOWED_HOSTS` in `.env.local` to a comma-separated list of exact public hostnames you own or are authorized to assess, for example `example.com,www.example.com`. Wildcards are not supported; an empty value disables scanning. The scanner also requires an explicit authorization confirmation for every assessment. Without Firecrawl, it makes at most six sequential GET requests, with a 512 KiB response limit, to the homepage and standard public metadata endpoints. It uses certificate-verifying TLS, pins each connection to a validated public DNS address, blocks private/reserved addresses, and does not follow cross-host or HTTPS-to-HTTP redirects.
+```text
+DATABASE_URL=postgresql://postgres:YOUR_PASSWORD@127.0.0.1:5432/redactly
+FLASK_SECRET_KEY=your-random-secret
+```
 
-Optional Firecrawl page mapping is off by default and requires `FIRECRAWL_API_KEY` in `.env.local`. The user must opt in on each scan. Firecrawl receives the verified starting origin and returns up to five same-host public URLs (sitemap use and subdomains are disabled); Redactly then checks the homepage and at most four additional discovered pages using its existing safe, pinned HTTP client. This mode is limited to ten local GET requests total plus one Firecrawl map API request. Firecrawl processes public site data, consumes Firecrawl credits, and its provider privacy/retention terms apply. The API key remains server-side. Neither page URLs nor response bodies nor cookie values are retained in scan results; page bodies are analyzed in memory only. Both modes avoid sensitive file paths, embedded resources, form submission, authentication, and exploit attempts. Scan summaries are kept in browser memory; the local Flask process retains job results in memory for up to 15 minutes to support progress polling.
+Restart Flask after editing `.env.local`. Redactly automatically creates the `users` table on startup and checks connectivity at `http://127.0.0.1:5000/api/health` (`"database": "connected"`).
+
+To enable Google account sign-in, create a Google OAuth 2.0 Web Client ID and add the Vite origin (`http://localhost:5173`) to its authorized JavaScript origins. If you also run Vite with `127.0.0.1`, add `http://127.0.0.1:5173` as a separate authorized origin. Set both `VITE_GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_ID` in `.env.local`, along with a random `FLASK_SECRET_KEY`. Restart both services after changing the environment file. Google credentials are verified by Flask before a signed, HttpOnly session cookie is issued. The OAuth client secret is not needed for this sign-in flow and must never be placed in frontend configuration.
 
 To create a production frontend bundle, run `npm run build`. Serve the generated `dist` directory with a static web server and run the local Flask service alongside it; configure that server to proxy `/api` to `127.0.0.1:5000`.
+
+## Demo Samples
+
+Try the Metadata & Hidden Data Cleaner with the sample files in `samples/`:
+
+- `samples/sample-report.docx` — Office document with author, lastModifiedBy, company, manager, custom properties, comments, tracked changes, and revision IDs.
+- `samples/sample-location.jpg` — JPEG image with EXIF camera details, artist, and embedded GPS coordinates.
+- `samples/sample-metadata.pdf` — PDF with Info dictionary fields and an embedded XMP metadata stream.
+- `samples/sample-hidden-unicode.md` — Markdown file with zero-width characters, BOM, bidi override marker, and non-breaking spaces.
 
 ## Example
 
@@ -94,17 +116,17 @@ The original name and all other unselected content remain unchanged. Identical v
 
 ## Privacy and limitations
 
-PDF text extraction and page rendering are done in the browser with PDF.js; the PDF file itself is not sent to Flask. Only the extracted text is sent to the local Flask process on the same machine for detection. Redacted PDF downloads are rebuilt from rendered page images with the selected areas painted black; this permanently covers the source content but means the output PDF is not text-searchable. Image-only PDFs are not OCR processed. Neither the browser UI nor the Flask app writes original text to persistent storage or application logs. Processing history contains generated labels, timestamps, and aggregate counts only; processing and authorized scan summaries are saved in browser local storage, scoped to the local session or signed-in account. The browser does not save document text, detected values, response bodies, or cookie values. Clearing browser site data removes this history. Do not expose the Flask service to a public network.
+PDF text extraction and page rendering are done in the browser with PDF.js; the PDF file itself is not sent to Flask. Only extracted text for the redaction workflow is sent to the local Flask process on the same machine for detection. The Metadata & Hidden Data Cleaner runs 100% client-side and never sends files to Flask or any external server. Redacted PDF downloads are rebuilt from rendered page images with the selected areas painted black; this permanently covers the source content but means the output PDF is not text-searchable. Image-only PDFs are not OCR processed. For images, canvas re-encoding drops EXIF, GPS, XMP, IPTC, ICC tags, and embedded content credentials (such as C2PA).
 
-Detection is pattern-based and cannot identify every form of sensitive information. PDF support extracts selectable text only; scanned, image-only PDFs are not OCR processed. Phone number patterns are intentionally conservative and may miss uncommon formats. Aadhaar-like detection identifies a 12-digit number pattern only; it does not validate the number. Redaction is not a guarantee of anonymization, and users should inspect output and metadata before sharing.
+Processing and metadata-cleaning history contain generated labels, timestamps, and aggregate counts only, saved in browser local storage and scoped to the local session or signed-in account. The browser does not save document text, detected values, file bytes, or original metadata values. Clearing browser site data removes this history. Do not expose the Flask service to a public network.
 
-The website scanner is a limited snapshot of observable public responses, not a penetration test or security guarantee. It contacts only exact allowlisted hostnames after authorization confirmation. It does not fetch page-linked resources or inspect private/configuration paths. Response bodies and cookie values are not included in reports or saved by the application. Review findings in context before changing a production site.
+Detection is pattern-based and cannot identify every form of sensitive information. Phone number patterns are intentionally conservative and may miss uncommon formats. Aadhaar-like detection identifies a 12-digit number pattern only; it does not validate the number. Redaction is not a guarantee of anonymization, and users should inspect output and metadata before sharing.
 
 > Redactly helps identify common sensitive information patterns but does not guarantee complete anonymization or legal compliance. Always review the redacted document before sharing.
 
 ## Tests
 
-Run frontend tests, backend detection/API/scanner tests, and a production build with:
+Run frontend tests, backend detection tests, and a production build with:
 
 ```powershell
 npm test

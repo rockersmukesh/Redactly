@@ -1,33 +1,33 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react'
 import { apiUrl } from './api'
 import {
   Activity, ArrowDownToLine, ArrowRight, Check, CheckCheck,
-  ChevronDown, CircleHelp, Clipboard, ClipboardCheck, Cloud, FileCheck2, FileText,
-  Fingerprint, History, Info, LockKeyhole, LogOut, Mail, Menu, Moon, Phone, Plus, ScanSearch,
-  Shield, ShieldCheck, Sparkles, Sun, Trash2, Upload, X,
+  ChevronDown, CircleHelp, Clipboard, ClipboardCheck, Cloud, Eraser, Eye, EyeOff, FileCheck2, FileText,
+  Fingerprint, History, Info, LockKeyhole, LogIn, LogOut, Mail, Menu, Moon, Phone, Plus, ScanSearch,
+  Shield, ShieldCheck, Sparkles, Sun, Trash2, Upload, UserPlus, X,
 } from 'lucide-react'
-import { applyRedactions } from './redaction.js'
+import { applyRedactions, smartReplacementForMatch } from './redaction.js'
 import { extractPdfText } from './pdfText.js'
 import { createRedactedPdf } from './pdfRedaction.js'
 import PdfPagePreview from './PdfPagePreview.jsx'
-import SecurityScanner from './SecurityScanner.jsx'
 import {
   getHistoryOwner,
   getHistoryStorageKey,
+  isMetadataHistoryEntry,
   isProcessingHistoryEntry,
-  isSecurityHistoryEntry,
   loadHistory,
   saveHistory,
 } from './historyStorage.js'
 
+const MetadataCleaner = lazy(() => import('./MetadataCleaner.jsx'))
+
 const DISCLAIMER = 'Redactly helps identify common sensitive information patterns but does not guarantee complete anonymization or legal compliance. Always review the redacted document before sharing.'
-const DEFAULT_REPLACEMENT = '[REDACTED]'
+const DEFAULT_REPLACEMENT = 'smart'
 const navigation = [
   { id: 'dashboard', label: 'Dashboard', icon: Activity },
   { id: 'redact', label: 'Redact document', icon: ScanSearch },
-  { id: 'security', label: 'Website Security Scanner', icon: ShieldCheck },
+  { id: 'metadata', label: 'Metadata Cleaner', icon: Eraser },
   { id: 'history', label: 'History', icon: History },
-  { id: 'security-history', label: 'Scan History', icon: ClipboardCheck },
 ]
 
 function formatBytes(bytes) {
@@ -79,31 +79,38 @@ function App() {
   const [keywords, setKeywords] = useState([])
   const [replacementType, setReplacementType] = useState(DEFAULT_REPLACEMENT)
   const [customReplacement, setCustomReplacement] = useState('')
+  const [pdfMaskMode, setPdfMaskMode] = useState('blackbox')
   const [redactedText, setRedactedText] = useState('')
   const [pdfFile, setPdfFile] = useState(null)
   const [historyOwner, setHistoryOwner] = useState(() => getHistoryOwner(localStorage))
   const [loadedHistoryOwner, setLoadedHistoryOwner] = useState(null)
   const [history, setHistory] = useState([])
-  const [securityHistory, setSecurityHistory] = useState([])
-  const [securityResult, setSecurityResult] = useState(null)
+  const [metadataHistory, setMetadataHistory] = useState([])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [darkMode, setDarkMode] = useState(() => localStorage.getItem('redactly-theme') === 'dark')
   const [mobileMenu, setMobileMenu] = useState(false)
   const [mobileCompare, setMobileCompare] = useState('redacted')
+  const [pdfPreviewTab, setPdfPreviewTab] = useState('pdf')
   const [documentSource, setDocumentSource] = useState('Plain text document')
   const [signedIn, setSignedIn] = useState(() => localStorage.getItem('redactly-session') === 'local')
   const [authChecking, setAuthChecking] = useState(() => localStorage.getItem('redactly-session') !== 'local')
   const [googleReady, setGoogleReady] = useState(false)
   const [loginError, setLoginError] = useState('')
+  const [authMode, setAuthMode] = useState(null)
+  const [authName, setAuthName] = useState('')
+  const [authEmail, setAuthEmail] = useState('')
+  const [authPassword, setAuthPassword] = useState('')
+  const [authBusy, setAuthBusy] = useState(false)
+  const [showPassword, setShowPassword] = useState(false)
   const [accountName, setAccountName] = useState(() => localStorage.getItem('redactly-account-name') || 'Redactly user')
   const googleInitializedClient = useRef('')
 
   useEffect(() => {
     if (!historyOwner) {
       setHistory([])
-      setSecurityHistory([])
+      setMetadataHistory([])
       setLoadedHistoryOwner(null)
       return
     }
@@ -113,16 +120,16 @@ function App() {
       getHistoryStorageKey('processing', historyOwner),
       isProcessingHistoryEntry,
     )
-    const security = loadHistory(
+    const metadata = loadHistory(
       localStorage,
-      getHistoryStorageKey('security', historyOwner),
-      isSecurityHistoryEntry,
+      getHistoryStorageKey('metadata', historyOwner),
+      isMetadataHistoryEntry,
     )
     setHistory(processing.entries)
-    setSecurityHistory(security.entries)
+    setMetadataHistory(metadata.entries)
     setLoadedHistoryOwner(historyOwner)
 
-    const warnings = [processing.warning, security.warning].filter(Boolean)
+    const warnings = [processing.warning, metadata.warning].filter(Boolean)
     if (warnings.length) showNotice(warnings.join(' '))
   }, [historyOwner])
 
@@ -131,10 +138,10 @@ function App() {
 
     const warnings = [
       saveHistory(localStorage, getHistoryStorageKey('processing', historyOwner), history),
-      saveHistory(localStorage, getHistoryStorageKey('security', historyOwner), securityHistory),
+      saveHistory(localStorage, getHistoryStorageKey('metadata', historyOwner), metadataHistory),
     ].filter(Boolean)
     if (warnings.length) showNotice(warnings.join(' '))
-  }, [history, historyOwner, loadedHistoryOwner, securityHistory])
+  }, [history, historyOwner, loadedHistoryOwner, metadataHistory])
 
   useEffect(() => {
     localStorage.setItem('redactly-theme', darkMode ? 'dark' : 'light')
@@ -152,10 +159,11 @@ function App() {
       .then((result) => {
         if (!active) return
         if (result.authenticated) {
-          localStorage.setItem('redactly-session', 'google')
+          const provider = result.user.provider === 'account' ? 'account' : 'google'
+          localStorage.setItem('redactly-session', provider)
           localStorage.setItem('redactly-account-name', result.user.name)
           localStorage.setItem('redactly-account-id', result.user.id)
-          setHistoryOwner(`google:${result.user.id}`)
+          setHistoryOwner(`${provider}:${result.user.id}`)
           setAccountName(result.user.name)
           setSignedIn(true)
         } else {
@@ -244,7 +252,16 @@ function App() {
   const wordCount = text.trim() ? text.trim().split(/\s+/).length : 0
   const totalDetected = history.reduce((sum, item) => sum + item.detected, 0)
   const totalRedacted = history.reduce((sum, item) => sum + item.redacted, 0)
-  const replacement = replacementType === 'custom' ? (customReplacement || '[REDACTED]') : replacementType
+  const replacement = replacementType === 'smart'
+    ? smartReplacementForMatch
+    : replacementType === 'custom'
+      ? (customReplacement || '[REDACTED]')
+      : replacementType
+  const replacementLabel = replacementType === 'smart'
+    ? 'Smart labels'
+    : replacementType === 'custom'
+      ? (customReplacement || '[REDACTED]')
+      : replacementType
 
   function showNotice(message) {
     setNotice(message)
@@ -257,6 +274,7 @@ function App() {
     setSelected([])
     setRedactedText('')
     setPdfFile(null)
+    setPdfPreviewTab('pdf')
     setError('')
     setDocumentSource('Plain text document')
   }
@@ -283,11 +301,20 @@ function App() {
     }
   }
 
-  async function analyzeDocument() {
+  async function analyzeDocument(keywordOverride) {
     if (!text.trim()) {
       setError('Add some document text before analyzing.')
       textarea.current?.focus()
-      return
+      return null
+    }
+    let activeKeywords = Array.isArray(keywordOverride) ? keywordOverride : keywords
+    if (!Array.isArray(keywordOverride) && customInput.trim()) {
+      const pending = customInput.trim()
+      if (!activeKeywords.some((keyword) => keyword.toLowerCase() === pending.toLowerCase())) {
+        activeKeywords = [...activeKeywords, pending]
+        setKeywords(activeKeywords)
+      }
+      setCustomInput('')
     }
     setBusy(true)
     setError('')
@@ -296,19 +323,23 @@ function App() {
       const response = await fetch(apiUrl('/api/analyze'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text, customKeywords: keywords }),
+        body: JSON.stringify({ text, customKeywords: activeKeywords }),
         credentials: 'include',
       })
       const result = await response.json()
       if (!response.ok) throw new Error(result.error || 'Analysis failed. Please try again.')
       setMatches(result.matches)
       setSelected(result.matches.map((item) => item.id))
-      if (!result.matches.length) showNotice('No sensitive information found. Your document looks clear.')
-      else showNotice(`${result.total} sensitive ${result.total === 1 ? 'item' : 'items'} found.`)
+      if (!Array.isArray(keywordOverride)) {
+        if (!result.matches.length) showNotice('No sensitive information found. Your document looks clear.')
+        else showNotice(`${result.total} sensitive ${result.total === 1 ? 'item' : 'items'} found.`)
+      }
+      return result.matches
     } catch (requestError) {
       setError(requestError.message.includes('Failed to fetch')
         ? 'Could not reach the local analyzer. Start the Flask server, then try again.'
         : requestError.message)
+      return null
     } finally {
       setBusy(false)
     }
@@ -369,18 +400,75 @@ function App() {
     setSelected([])
     setRedactedText('')
     setPdfFile(null)
+    setPdfPreviewTab('pdf')
     setError('')
     setDocumentSource('Plain text document')
     if (fileInput.current) fileInput.current.value = ''
     showNotice('Document cleared from this session.')
   }
 
-  function addKeyword(event) {
+  async function addKeyword(event) {
     event.preventDefault()
     const value = customInput.trim()
-    if (value && !keywords.some((keyword) => keyword.toLowerCase() === value.toLowerCase())) {
-      setKeywords((previous) => [...previous, value])
+    if (!value) return
+    if (keywords.some((keyword) => keyword.toLowerCase() === value.toLowerCase())) {
+      showNotice(`"${value}" is already in your custom keywords.`)
       setCustomInput('')
+      return
+    }
+    const nextKeywords = [...keywords, value]
+    setKeywords(nextKeywords)
+    setCustomInput('')
+    if (text.trim() && (matches.length > 0 || redactedText !== '')) {
+      const updated = await analyzeDocument(nextKeywords)
+      if (updated) {
+        const hitCount = updated.filter(
+          (item) => item.category === 'keyword' && item.text.toLowerCase() === value.toLowerCase(),
+        ).length
+        showNotice(
+          hitCount > 0
+            ? `Added "${value}" — ${hitCount} ${hitCount === 1 ? 'match' : 'matches'} found.`
+            : `Added "${value}" — no matches found in this document.`,
+        )
+      }
+    } else {
+      showNotice(`Added "${value}" — click Analyze document to detect it.`)
+    }
+  }
+
+  async function removeKeyword(target) {
+    const nextKeywords = keywords.filter((item) => item !== target)
+    setKeywords(nextKeywords)
+    if (text.trim() && (matches.length > 0 || redactedText !== '')) {
+      await analyzeDocument(nextKeywords)
+    }
+  }
+
+  function resolveReplacement(type, customValue) {
+    if (type === 'smart') return smartReplacementForMatch
+    if (type === 'custom') return customValue || '[REDACTED]'
+    return type
+  }
+
+  function updateReplacementType(nextType) {
+    setReplacementType(nextType)
+    if (redactedText !== '' && selected.length) {
+      try {
+        setRedactedText(applyRedactions(text, matches, selected, resolveReplacement(nextType, customReplacement)))
+      } catch {
+        // Leave existing preview intact if offsets are stale
+      }
+    }
+  }
+
+  function updateCustomReplacement(nextCustom) {
+    setCustomReplacement(nextCustom)
+    if (replacementType === 'custom' && redactedText !== '' && selected.length) {
+      try {
+        setRedactedText(applyRedactions(text, matches, selected, resolveReplacement('custom', nextCustom)))
+      } catch {
+        // Leave existing preview intact if offsets are stale
+      }
     }
   }
 
@@ -409,7 +497,13 @@ function App() {
     setBusy(true)
     setError('')
     try {
-      const bytes = await createRedactedPdf(pdfFile.bytes, pdfFile.pageLayouts, matches, selected)
+      const bytes = await createRedactedPdf(
+        pdfFile.bytes,
+        pdfFile.pageLayouts,
+        matches,
+        selected,
+        { mode: pdfMaskMode, replacement },
+      )
       const url = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }))
       const anchor = document.createElement('a')
       anchor.href = url
@@ -471,16 +565,54 @@ function App() {
     }
   }
 
-  function continueLocally() {
-    localStorage.setItem('redactly-session', 'local')
-    localStorage.setItem('redactly-account-name', 'Local session')
-    setHistoryOwner('local')
-    setAccountName('Local session')
-    setSignedIn(true)
+  function selectAuthMode(mode) {
+    setLoginError('')
+    setShowPassword(false)
+    setAuthMode((current) => (current === mode ? null : mode))
+  }
+
+  async function submitAuthForm(event) {
+    event.preventDefault()
+    if (!authMode) return
+    setLoginError('')
+    setAuthBusy(true)
+    const endpoint = authMode === 'register' ? '/api/auth/register' : '/api/auth/login'
+    const payload = authMode === 'register'
+      ? { name: authName.trim(), email: authEmail.trim(), password: authPassword }
+      : { email: authEmail.trim(), password: authPassword }
+    try {
+      const response = await fetch(apiUrl(endpoint), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+        credentials: 'include',
+      })
+      const result = await response.json()
+      if (!response.ok) throw new Error(result.error || 'Authentication failed. Please try again.')
+      localStorage.setItem('redactly-session', 'account')
+      localStorage.setItem('redactly-account-name', result.user.name)
+      localStorage.setItem('redactly-account-id', result.user.id)
+      setHistoryOwner(`account:${result.user.id}`)
+      setAccountName(result.user.name)
+      setAuthName('')
+      setAuthEmail('')
+      setAuthPassword('')
+      setAuthMode(null)
+      setSignedIn(true)
+    } catch (authError) {
+      setLoginError(
+        authError.message?.includes('Failed to fetch')
+          ? 'Could not reach the local server. Make sure Flask is running on port 5000.'
+          : (authError.message || 'Authentication failed. Please try again.'),
+      )
+    } finally {
+      setAuthBusy(false)
+    }
   }
 
   async function signOut() {
-    if (localStorage.getItem('redactly-session') === 'google') {
+    const currentSession = localStorage.getItem('redactly-session')
+    if (currentSession === 'google' || currentSession === 'account') {
       try {
         const response = await fetch(apiUrl('/api/auth/logout'), { method: 'POST', credentials: 'include' })
         if (!response.ok) throw new Error('Sign out failed.')
@@ -495,23 +627,13 @@ function App() {
     setHistoryOwner(null)
     setAccountName('Redactly user')
     setHistory([])
-    setSecurityHistory([])
-    setSecurityResult(null)
+    setMetadataHistory([])
     setSignedIn(false)
     setPage('dashboard')
   }
 
-  function recordSecurityResult(result) {
-    setSecurityResult(result)
-    setSecurityHistory((previous) => [
-      result,
-      ...previous.filter((item) => item.scan_id !== result.scan_id),
-    ].slice(0, 20))
-  }
-
-  function openSecurityResult(result) {
-    setSecurityResult(result)
-    navigate('security')
+  function recordMetadataClean(entry) {
+    setMetadataHistory((previous) => [entry, ...previous].slice(0, 30))
   }
 
   function navigate(id) {
@@ -547,7 +669,7 @@ function App() {
             <div className="login-heading">
               <span className="login-kicker">Welcome</span>
               <h2 id="login-title">Sign in to Redactly</h2>
-              <p>Use your Google account or continue in local mode.</p>
+              <p>Use your Google account, log in, or create a new account.</p>
             </div>
             {import.meta.env.VITE_GOOGLE_CLIENT_ID
               ? <div id="google-signin-button" className="google-signin-container" />
@@ -561,10 +683,89 @@ function App() {
                   Continue with Google
                 </button>
               )}
-            {loginError && <div className="login-error" role="alert"><Info size={14} />{loginError}</div>}
             <div className="login-divider"><span>or</span></div>
-            <button className="button button-secondary local-login-button" type="button" onClick={continueLocally}><LockKeyhole size={15} /> Continue locally</button>
-            <p className="login-privacy">Local mode keeps documents on this device and requires no account.</p>
+            <div className="auth-mode-buttons" role="tablist" aria-label="Account options">
+              <button
+                className={`button auth-mode-button ${authMode === 'login' ? 'button-primary' : 'button-secondary'}`}
+                type="button"
+                role="tab"
+                aria-selected={authMode === 'login'}
+                aria-controls="auth-form-panel"
+                onClick={() => selectAuthMode('login')}
+              >
+                <LogIn size={15} /> Login
+              </button>
+              <button
+                className={`button auth-mode-button ${authMode === 'register' ? 'button-primary' : 'button-secondary'}`}
+                type="button"
+                role="tab"
+                aria-selected={authMode === 'register'}
+                aria-controls="auth-form-panel"
+                onClick={() => selectAuthMode('register')}
+              >
+                <UserPlus size={15} /> Register
+              </button>
+            </div>
+            {authMode && (
+              <form id="auth-form-panel" className="auth-form" onSubmit={submitAuthForm}>
+                {authMode === 'register' && (
+                  <label className="auth-field">
+                    <span>Name</span>
+                    <input
+                      type="text"
+                      name="name"
+                      autoComplete="name"
+                      placeholder="Your full name"
+                      value={authName}
+                      onChange={(event) => setAuthName(event.target.value)}
+                      required
+                    />
+                  </label>
+                )}
+                <label className="auth-field">
+                  <span>Email</span>
+                  <input
+                    type="email"
+                    name="email"
+                    autoComplete="email"
+                    placeholder="you@example.com"
+                    value={authEmail}
+                    onChange={(event) => setAuthEmail(event.target.value)}
+                    required
+                  />
+                </label>
+                <label className="auth-field">
+                  <span>Password</span>
+                  <div className="auth-password-wrap">
+                    <input
+                      type={showPassword ? 'text' : 'password'}
+                      name="password"
+                      autoComplete={authMode === 'register' ? 'new-password' : 'current-password'}
+                      placeholder={authMode === 'register' ? 'At least 6 characters' : 'Enter your password'}
+                      minLength={authMode === 'register' ? 6 : undefined}
+                      value={authPassword}
+                      onChange={(event) => setAuthPassword(event.target.value)}
+                      required
+                    />
+                    <button
+                      type="button"
+                      className="auth-password-toggle"
+                      aria-label={showPassword ? 'Hide password' : 'Show password'}
+                      onClick={() => setShowPassword((value) => !value)}
+                    >
+                      {showPassword ? <EyeOff size={15} /> : <Eye size={15} />}
+                    </button>
+                  </div>
+                </label>
+                <button className="button button-primary auth-submit-button" type="submit" disabled={authBusy}>
+                  {authBusy
+                    ? <><span className="spinner" /> {authMode === 'register' ? 'Creating account…' : 'Signing in…'}</>
+                    : authMode === 'register' ? 'Create account' : 'Sign in'}
+                </button>
+              </form>
+            )}
+            {loginError && <div className="login-error" role="alert"><Info size={14} />{loginError}</div>}
+            <p className="login-privacy">Accounts are stored locally on this device. Documents never leave your computer.</p>
           </section>
           <p className="login-footer">© {new Date().getFullYear()} Redactly <span>·</span> Private by design</p>
         </main>
@@ -587,7 +788,7 @@ function App() {
         <nav className="side-nav" aria-label="Main navigation">
           {navigation.map(({ id, label, icon: Icon }) => (
             <button key={id} className={`nav-item ${page === id ? 'active' : ''}`} onClick={() => navigate(id)}>
-              <Icon size={18} /><span>{label}</span>{id === 'redact' && <span className="nav-shortcut">NEW</span>}
+              <Icon size={18} /><span>{label}</span>{id === 'metadata' && <span className="nav-shortcut">NEW</span>}
             </button>
           ))}
           <div className="nav-separator" />
@@ -619,9 +820,8 @@ function App() {
           <button className="icon-button mobile-menu-button" aria-label="Open navigation" onClick={() => setMobileMenu(true)}><Menu size={20} /></button>
           <div className="breadcrumb"><span>Workspace</span><span className="crumb-slash">/</span><strong>{
             page === 'redact' ? 'Redact document'
-              : page === 'security' ? 'Website Security Scanner'
-                : page === 'security-history' ? 'Scan History'
-                  : page.charAt(0).toUpperCase() + page.slice(1)
+              : page === 'metadata' ? 'Metadata & Hidden Data Cleaner'
+                : page.charAt(0).toUpperCase() + page.slice(1)
           }</strong></div>
           <div className="topbar-right">
             <div className="secure-pill"><span className="status-dot" /> <span>Secure session</span></div>
@@ -668,7 +868,7 @@ function App() {
                 {error && <div className="inline-error" role="alert"><Info size={15} />{error}</div>}
                 <div className="editor-actions">
                   <button className="button button-quiet" onClick={clearDocument}><Trash2 size={15} /> Clear</button>
-                  <button className="button button-primary" disabled={busy} onClick={analyzeDocument}>
+                  <button className="button button-primary" disabled={busy} onClick={() => analyzeDocument()}>
                     {busy ? <><span className="spinner" /> Analyzing securely…</> : <><ScanSearch size={16} /> Analyze document <ArrowRight size={15} /></>}
                   </button>
                 </div>
@@ -686,17 +886,26 @@ function App() {
                     <p className="field-description">Add names, project codes, or terms to find. Matching ignores letter case.</p>
                     <form className="keyword-form" onSubmit={addKeyword}>
                       <input id="keyword-input" value={customInput} onChange={(event) => setCustomInput(event.target.value)} placeholder="e.g. Project Northstar" />
-                      <button className="button button-secondary" type="submit" disabled={!customInput.trim()}><Plus size={15} /> Add</button>
+                      <button className={`button ${customInput.trim() ? 'button-primary' : 'button-secondary'}`} type="submit" disabled={!customInput.trim()}><Plus size={15} /> Add</button>
                     </form>
-                    {keywords.length > 0 && <div className="keyword-list">{keywords.map((keyword) => <span className="keyword-chip" key={keyword}>{keyword}<button aria-label={`Remove ${keyword}`} onClick={() => setKeywords((items) => items.filter((item) => item !== keyword))}><X size={13} /></button></span>)}</div>}
+                    {customInput.trim() && (
+                      <p className="field-hint">Press Enter, click <strong>Add</strong>, or click <strong>Analyze document</strong> to scan for &ldquo;{customInput.trim()}&rdquo;.</p>
+                    )}
+                    {keywords.length > 0 && <div className="keyword-list">{keywords.map((keyword) => <span className="keyword-chip" key={keyword}>{keyword}<button type="button" aria-label={`Remove ${keyword}`} onClick={() => removeKeyword(keyword)}><X size={13} /></button></span>)}</div>}
                   </div>
                   <div className="settings-column">
                     <label className="field-label" htmlFor="replacement-select">Replacement text</label>
-                    <p className="field-description">Choose what appears in place of each selected match.</p>
-                    <select id="replacement-select" value={replacementType} onChange={(event) => setReplacementType(event.target.value)}>
+                    <p className="field-description">Choose what appears in place of each selected match in text previews and .txt downloads.</p>
+                    <select id="replacement-select" value={replacementType} onChange={(event) => updateReplacementType(event.target.value)}>
+                      <option value="smart">Smart label by type ([EMAIL], [PHONE], [ID NUMBER])</option>
                       <option>[REDACTED]</option><option>[EMAIL]</option><option>[PHONE]</option><option>[ID NUMBER]</option><option value="custom">Custom replacement…</option>
                     </select>
-                    {replacementType === 'custom' && <input className="custom-replacement" value={customReplacement} onChange={(event) => setCustomReplacement(event.target.value)} placeholder="Enter replacement text" maxLength={80} />}
+                    {replacementType === 'custom' && <input className="custom-replacement" value={customReplacement} onChange={(event) => updateCustomReplacement(event.target.value)} placeholder="Enter replacement text (e.g. ***)" maxLength={80} />}
+                    <div className="pdf-mask-control" role="group" aria-label="PDF redaction style">
+                      <span className="pdf-mask-label">PDF style:</span>
+                      <button type="button" className={`pdf-mask-pill ${pdfMaskMode === 'blackbox' ? 'selected' : ''}`} onClick={() => setPdfMaskMode('blackbox')}>Black box</button>
+                      <button type="button" className={`pdf-mask-pill ${pdfMaskMode === 'asterisks' ? 'selected' : ''}`} onClick={() => setPdfMaskMode('asterisks')}>Asterisks (***)</button>
+                    </div>
                   </div>
                 </div>
               </details>
@@ -721,6 +930,7 @@ function App() {
                       <button onClick={() => setCategorySelection('email')}><Mail size={14} /> Emails</button>
                       <button onClick={() => setCategorySelection('phone')}><Phone size={14} /> Phones</button>
                       <button onClick={() => setCategorySelection('id')}><Fingerprint size={14} /> IDs</button>
+                      <button onClick={() => setCategorySelection('keyword')}><ScanSearch size={14} /> Keywords</button>
                     </div>
                     <span>{selected.length} selected</span>
                   </div>
@@ -759,8 +969,35 @@ function App() {
                     <span className="complete-badge"><Check size={14} /> Redaction complete</span>
                   </div>
                   <div className="preview-card">
-                    {pdfFile ? (
+                    {pdfFile && (
+                      <div className="preview-mode-tabs" role="tablist" aria-label="Redacted output view">
+                        <button
+                          type="button"
+                          role="tab"
+                          aria-selected={pdfPreviewTab === 'pdf'}
+                          className={pdfPreviewTab === 'pdf' ? 'selected' : ''}
+                          onClick={() => setPdfPreviewTab('pdf')}
+                        >
+                          <Shield size={14} /> PDF preview (black boxes)
+                        </button>
+                        <button
+                          type="button"
+                          role="tab"
+                          aria-selected={pdfPreviewTab === 'text'}
+                          className={pdfPreviewTab === 'text' ? 'selected' : ''}
+                          onClick={() => setPdfPreviewTab('text')}
+                        >
+                          <FileText size={14} /> Redacted text ({replacementLabel})
+                        </button>
+                      </div>
+                    )}
+                    {pdfFile && pdfPreviewTab === 'pdf' ? (
                       <>
+                        <div className="pdf-style-bar" role="group" aria-label="Switch PDF redaction style">
+                          <span>PDF mask style:</span>
+                          <button type="button" className={`pdf-mask-pill ${pdfMaskMode === 'blackbox' ? 'selected' : ''}`} onClick={() => setPdfMaskMode('blackbox')}>Black box</button>
+                          <button type="button" className={`pdf-mask-pill ${pdfMaskMode === 'asterisks' ? 'selected' : ''}`} onClick={() => setPdfMaskMode('asterisks')}>Asterisks (***)</button>
+                        </div>
                         <PdfPagePreview
                           pdfFile={pdfFile}
                           matches={matches}
@@ -768,6 +1005,8 @@ function App() {
                           showComparison
                           mobileCompare={mobileCompare}
                           setMobileCompare={setMobileCompare}
+                          pdfMaskMode={pdfMaskMode}
+                          pdfReplacement={replacement}
                         />
                         <div className="preview-actions">
                           <span><LockKeyhole size={14} /> Output pages are flattened so removed text cannot be extracted.</span>
@@ -791,13 +1030,17 @@ function App() {
                             <pre>{highlightText(text, matches)}</pre>
                           </div>
                           <div className={`comparison-pane redacted-pane ${mobileCompare === 'redacted' ? 'mobile-visible' : ''}`}>
-                            <div className="pane-title"><span><ShieldCheck size={15} /> Redacted document</span><small>{selected.length} item{selected.length === 1 ? '' : 's'} removed</small></div>
+                            <div className="pane-title"><span><ShieldCheck size={15} /> Redacted document</span><small>{selected.length} item{selected.length === 1 ? '' : 's'} replaced with {replacementLabel}</small></div>
                             <pre>{redactedText}</pre>
                           </div>
                         </div>
                         <div className="preview-actions">
                           <span><LockKeyhole size={14} /> This preview is only held in this browser session.</span>
-                          <div><button className="button button-quiet" onClick={clearDocument}><Trash2 size={15} /> Reset</button><button className="button button-secondary" onClick={copyRedacted}><Clipboard size={15} /> Copy text</button><button className="button button-primary" onClick={downloadText}><ArrowDownToLine size={15} /> Download .txt</button></div>
+                          <div>
+                            <button className="button button-quiet" onClick={clearDocument}><Trash2 size={15} /> Reset</button>
+                            <button className="button button-secondary" onClick={copyRedacted}><Clipboard size={15} /> Copy text</button>
+                            <button className="button button-primary" onClick={downloadText}><ArrowDownToLine size={15} /> Download .txt</button>
+                          </div>
                         </div>
                       </>
                     )}
@@ -814,16 +1057,14 @@ function App() {
             </section>
           )}
 
-          {(page === 'security' || page === 'security-history') && (
-            <SecurityScanner
-              view={page === 'security-history' ? 'history' : 'scanner'}
-              currentResult={securityResult}
-              history={securityHistory}
-              onComplete={recordSecurityResult}
-              onOpenResult={openSecurityResult}
-              onClearResult={() => setSecurityResult(null)}
-              onNavigate={navigate}
-            />
+          {page === 'metadata' && (
+            <Suspense fallback={<div className="cleaner-loading" role="status">Loading Metadata &amp; Hidden Data Cleaner…</div>}>
+              <MetadataCleaner
+                history={metadataHistory}
+                onRecordClean={recordMetadataClean}
+                onNavigate={navigate}
+              />
+            </Suspense>
           )}
 
           {page === 'dashboard' && (
@@ -833,8 +1074,11 @@ function App() {
                 <div className="hero-copy">
                   <div className="eyebrow"><span className="eyebrow-line" /> YOUR PRIVATE WORKSPACE</div>
                   <h1>Your documents.<br /><span>Your privacy. Your control.</span></h1>
-                  <p>Find and remove sensitive information before your documents leave your hands.</p>
-                  <button className="button button-primary hero-button" onClick={() => navigate('redact')}><ScanSearch size={16} /> Redact a document <ArrowRight size={15} /></button>
+                  <p>Find and remove sensitive information, hidden metadata, and invisible Unicode before your documents leave your hands.</p>
+                  <div className="hero-actions">
+                    <button className="button button-primary hero-button" onClick={() => navigate('redact')}><ScanSearch size={16} /> Redact a document <ArrowRight size={15} /></button>
+                    <button className="button button-secondary hero-button" onClick={() => navigate('metadata')}><Eraser size={15} /> Clean metadata</button>
+                  </div>
                 </div>
                 <div className="hero-illustration" aria-hidden="true">
                   <div className="orbit orbit-one" /><div className="orbit orbit-two" />
@@ -876,10 +1120,14 @@ function App() {
                 <h1>Processing history</h1><p>Review summaries saved in this browser. Original document contents are never stored.</p>
               </div>
               <div className="history-card">
-                <div className="history-head"><div><h2>Recent documents</h2><p>Browser-local summaries · Removed if you clear this browser’s site data</p></div><span className="session-tag"><span className="status-dot" /> Private to this browser</span></div>
-                {history.length ? <div className="table-scroll"><table className="history-table"><thead><tr><th>Document</th><th>Date processed</th><th>Detected</th><th>Redacted</th><th>Status</th></tr></thead><tbody>{history.map((item, index) => <tr key={`${item.date}-${index}`}><td><span className="history-document"><FileText size={16} />{item.name}</span></td><td>{new Date(item.date).toLocaleString()}</td><td>{item.detected}</td><td>{item.redacted}</td><td><span className="row-status status-redacted"><i /> Complete</span></td></tr>)}</tbody></table></div> : <div className="history-empty"><div className="empty-activity-icon"><History size={22} /></div><h3>No activity yet</h3><p>Once you redact a document, its privacy-safe summary will show up here.</p><button className="button button-primary" onClick={() => navigate('redact')}><ScanSearch size={15} /> Redact a document</button></div>}
+                <div className="history-head"><div><h2>Redacted documents</h2><p>Browser-local summaries · Removed if you clear this browser’s site data</p></div><span className="session-tag"><span className="status-dot" /> Private to this browser</span></div>
+                {history.length ? <div className="table-scroll"><table className="history-table"><thead><tr><th>Document</th><th>Date processed</th><th>Detected</th><th>Redacted</th><th>Status</th></tr></thead><tbody>{history.map((item, index) => <tr key={`${item.date}-${index}`}><td><span className="history-document"><FileText size={16} />{item.name}</span></td><td>{new Date(item.date).toLocaleString()}</td><td>{item.detected}</td><td>{item.redacted}</td><td><span className="row-status status-redacted"><i /> Complete</span></td></tr>)}</tbody></table></div> : <div className="history-empty"><div className="empty-activity-icon"><History size={22} /></div><h3>No redactions yet</h3><p>Once you redact a document, its privacy-safe summary will show up here.</p><button className="button button-primary" onClick={() => navigate('redact')}><ScanSearch size={15} /> Redact a document</button></div>}
               </div>
-              <div className="history-note"><LockKeyhole size={16} /><span><strong>Privacy by design</strong> History contains counts and timestamps only — never document text or sensitive values.</span></div>
+              <div className="history-card history-card-spaced">
+                <div className="history-head"><div><h2>Metadata cleaned files</h2><p>Client-side sanitization summaries · Original file contents are never stored</p></div><span className="session-tag"><span className="status-dot" /> 100% client-side</span></div>
+                {metadataHistory.length ? <div className="table-scroll"><table className="history-table"><thead><tr><th>File</th><th>Type</th><th>Date cleaned</th><th>Removed</th><th>Status</th></tr></thead><tbody>{metadataHistory.map((item) => <tr key={item.id}><td><span className="history-document"><Eraser size={15} />{item.fileName}</span></td><td><span className="cleaner-recent-type">{item.fileType}</span></td><td>{new Date(item.date).toLocaleString()}</td><td>{item.removedCount}</td><td><span className={`row-status ${item.verifiedClean ? 'status-redacted' : ''}`}><i /> {item.verifiedClean ? 'Verified clean' : 'Partial'}</span></td></tr>)}</tbody></table></div> : <div className="history-empty"><div className="empty-activity-icon"><Eraser size={22} /></div><h3>No metadata cleans yet</h3><p>Clean a DOCX, PPTX, XLSX, PDF, image, or text file to see its verification summary here.</p><button className="button button-secondary" onClick={() => navigate('metadata')}><Eraser size={15} /> Open Metadata Cleaner</button></div>}
+              </div>
+              <div className="history-note"><LockKeyhole size={16} /><span><strong>Privacy by design</strong> History contains counts and timestamps only — never document text, metadata values, or file bytes.</span></div>
             </section>
           )}
 
@@ -890,11 +1138,11 @@ function App() {
               <div className="section-title-row"><div><h2>How it works</h2><p>Simple, transparent, and always in your hands.</p></div></div>
               <div className="feature-grid">
                 <article className="feature-card"><div className="feature-icon tone-blue"><ScanSearch size={19} /></div><h3>Detect patterns</h3><p>Find email addresses, Indian and international phone formats, PAN, Aadhaar-like IDs, and your own custom keywords. Extract selectable PDF text locally in your browser.</p></article>
-                <article className="feature-card"><div className="feature-icon tone-violet"><CheckCheck size={19} /></div><h3>Review every match</h3><p>Inspect highlighted results, see where each one appears, and select individual occurrences — even repeated values.</p></article>
+                <article className="feature-card"><div className="feature-icon tone-violet"><Eraser size={19} /></div><h3>Strip hidden metadata</h3><p>Remove author, company, GPS coordinates, XMP streams, comments, tracked changes, C2PA tags, and invisible Unicode 100% client-side.</p></article>
                 <article className="feature-card"><div className="feature-icon tone-green"><Shield size={19} /></div><h3>Redact selectively</h3><p>Replace selected matches at their exact character positions. Everything you leave unselected remains unchanged.</p></article>
-                <article className="feature-card"><div className="feature-icon tone-amber"><Cloud size={19} /></div><h3>Keep it local</h3><p>The local Flask service analyzes text in memory. Documents are not saved, logged, or sent to external AI services.</p></article>
+                <article className="feature-card"><div className="feature-icon tone-amber"><Cloud size={19} /></div><h3>Keep it local</h3><p>The local Flask service analyzes redaction text in memory, while Metadata Cleaner runs purely in browser memory with zero uploads.</p></article>
               </div>
-              <div className="tech-card"><h2>Made with</h2><div className="tech-tags"><span>React</span><span>JavaScript</span><span>Tailwind CSS</span><span>Lucide</span><span>Python</span><span>Flask</span><span>Regular expressions</span></div></div>
+              <div className="tech-card"><h2>Made with</h2><div className="tech-tags"><span>React</span><span>JavaScript</span><span>Tailwind CSS</span><span>Lucide</span><span>JSZip</span><span>pdf-lib</span><span>exifr</span><span>Python</span><span>Flask</span></div></div>
               <div className="disclaimer"><Info size={15} /><p>{DISCLAIMER}</p></div>
             </section>
           )}
@@ -906,9 +1154,9 @@ function App() {
               <div className="policy-list">
                 <article><span className="policy-number">01</span><div><h2>What happens to document content?</h2><p>When you analyze text, your browser sends it to the Flask API listening on <code>127.0.0.1</code> on this machine. The service processes it in memory and returns match locations. It does not write document text to files, a database, or application logs.</p></div></article>
                 <article><span className="policy-number">02</span><div><h2>What stays in this browser?</h2><p>Document text, detected results, selections, and redacted output stay in the current page’s memory. Processing history keeps only timestamps and aggregate counts in browser storage, scoped to the current local session or signed-in account. Document contents are never saved there. Clearing this site’s browser data removes the saved history.</p></div></article>
-                <article><span className="policy-number">03</span><div><h2>Files and downloads</h2><p>Text files are read by your browser. PDF text is extracted locally in your browser, then analyzed by the local service; image-only PDFs are not OCR processed. A download is created by your browser only when you choose to save redacted text, a flattened PDF, or a security assessment report. No document is uploaded to cloud storage.</p></div></article>
+                <article><span className="policy-number">03</span><div><h2>Files and downloads</h2><p>Text files are read by your browser. PDF text is extracted locally in your browser, then analyzed by the local service; image-only PDFs are not OCR processed. A download is created by your browser only when you choose to save redacted text, a flattened PDF, or a cleaned file. No document is uploaded to cloud storage.</p></div></article>
                 <article><span className="policy-number">04</span><div><h2>Limits and your responsibility</h2><p>Pattern detection can miss sensitive information or flag something incorrectly. Redaction removes only the detected occurrences you select. Review the final document carefully before sharing, and do not rely on this tool as a legal compliance guarantee.</p></div></article>
-                <article><span className="policy-number">05</span><div><h2>Website Security Scanner</h2><p>The scanner is disabled until exact authorized public hostnames are configured by the local operator. The standard assessment makes at most six passive GET requests, with a 512 KiB response limit, to the homepage and standard public metadata endpoints. An optional Firecrawl page map is off by default and requires your per-scan consent; it sends the verified site origin to Firecrawl, which processes public site data and may use credits. Redactly then checks at most four additional pages on the exact same hostname using its safety-checked local client. Firecrawl's privacy and retention terms apply. Neither mode authenticates, submits forms, follows cross-host or HTTPS-to-HTTP redirects, or probes sensitive file paths. Response bodies, page URLs, and cookie values are not retained in scan results or reports. Scan summaries are saved in this browser’s local storage; the local Flask process keeps job results for up to 15 minutes for progress polling. Clearing browser site data removes locally saved summaries.</p></div></article>
+                <article><span className="policy-number">05</span><div><h2>Metadata &amp; Hidden Data Cleaner</h2><p>The Metadata &amp; Hidden Data Cleaner runs 100% client-side in your browser using lazy-loaded libraries (JSZip, pdf-lib, and exifr). Your files never leave your device and are never sent to the Flask service or any external server. Cleaned copies are created in memory, re-scanned locally to verify removal, and downloaded directly to your computer. For images, canvas re-encoding drops EXIF, GPS, XMP, IPTC, ICC tags, and embedded content credentials (such as C2PA). Browser-local history saves only file name, file type, timestamp, and item counts — never file bytes or original metadata values.</p></div></article>
               </div>
               <div className="disclaimer"><Info size={15} /><p>{DISCLAIMER}</p></div>
             </section>

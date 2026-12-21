@@ -19,9 +19,9 @@ function createPageCanvas(viewport) {
   return { canvas, context }
 }
 
-function paintRedactions(context, pdfjs, viewport, textContent, pageLayout, matches, selectedIds) {
+function paintRedactions(context, pdfjs, viewport, textContent, pageLayout, matches, selectedIds, maskOptions) {
   const segments = getPageRedactionSegments(pageLayout, matches, selectedIds)
-  const redactedIds = drawPdfRedactions(context, pdfjs, viewport, textContent.styles, segments)
+  const redactedIds = drawPdfRedactions(context, pdfjs, viewport, textContent.styles, segments, maskOptions)
   const pageEnd = pageLayout.start + pageLayout.text.length
   const expectedMatches = matches.filter((match) => selectedIds.includes(match.id)
     && match.start < pageEnd && match.end > pageLayout.start)
@@ -46,7 +46,7 @@ function paintRedactions(context, pdfjs, viewport, textContent, pageLayout, matc
   return redactedIds
 }
 
-export async function renderPdfPage(data, pageNumber, pageLayouts, matches, selectedIds, scale = 1.4) {
+export async function renderPdfPage(data, pageNumber, pageLayouts, matches, selectedIds, scale = 1.4, maskOptions = {}) {
   const { document, pdfjs } = await openPdf(data)
   try {
     const page = await document.getPage(pageNumber)
@@ -60,7 +60,7 @@ export async function renderPdfPage(data, pageNumber, pageLayouts, matches, sele
       if (!pageLayout || !Number.isInteger(pageLayout.start)) {
         throw new Error('Could not match the selected redactions to this PDF page.')
       }
-      paintRedactions(context, pdfjs, viewport, textContent, pageLayout, matches, selectedIds)
+      paintRedactions(context, pdfjs, viewport, textContent, pageLayout, matches, selectedIds, maskOptions)
     }
     return { original, redacted: canvas.toDataURL('image/png') }
   } finally {
@@ -68,7 +68,7 @@ export async function renderPdfPage(data, pageNumber, pageLayouts, matches, sele
   }
 }
 
-export async function createRedactedPdf(data, pageLayouts, matches, selectedIds) {
+export async function createRedactedPdf(data, pageLayouts, matches, selectedIds, maskOptions = {}) {
   if (!selectedIds.length) throw new Error('Select at least one match before downloading a redacted PDF.')
 
   const { PDFDocument } = await import('pdf-lib')
@@ -94,6 +94,7 @@ export async function createRedactedPdf(data, pageLayouts, matches, selectedIds)
           pageLayout,
           matches,
           selectedIds,
+          maskOptions,
         )) redactedIds.add(id)
       }
 

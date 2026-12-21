@@ -3,8 +3,8 @@ import test from 'node:test'
 import {
   getHistoryOwner,
   getHistoryStorageKey,
+  isMetadataHistoryEntry,
   isProcessingHistoryEntry,
-  isSecurityHistoryEntry,
   loadHistory,
   saveHistory,
 } from '../src/historyStorage.js'
@@ -32,29 +32,31 @@ const processingEntry = {
   status: 'Complete',
 }
 
-const securityEntry = {
-  scan_id: 'scan-1',
-  target_domain: 'example.com',
-  scan_date: '2026-12-21T10:30:00.000Z',
-  summary: { score: 85, severity_counts: { low: 1, medium: 0, high: 0, critical: 0 } },
-  findings: [],
+const metadataEntry = {
+  id: 'clean-1',
+  fileName: 'report.docx',
+  fileType: 'DOCX',
+  date: '2026-12-21T10:30:00.000Z',
+  foundCount: 6,
+  removedCount: 6,
+  verifiedClean: true,
 }
 
 test('loads saved histories after recreating browser state', () => {
   const storage = createStorage()
   const owner = 'google:account-1'
   const processingKey = getHistoryStorageKey('processing', owner)
-  const securityKey = getHistoryStorageKey('security', owner)
+  const metadataKey = getHistoryStorageKey('metadata', owner)
 
   assert.equal(saveHistory(storage, processingKey, [processingEntry]), '')
-  assert.equal(saveHistory(storage, securityKey, [securityEntry]), '')
+  assert.equal(saveHistory(storage, metadataKey, [metadataEntry]), '')
 
   assert.deepEqual(loadHistory(storage, processingKey, isProcessingHistoryEntry), {
     entries: [processingEntry],
     warning: '',
   })
-  assert.deepEqual(loadHistory(storage, securityKey, isSecurityHistoryEntry), {
-    entries: [securityEntry],
+  assert.deepEqual(loadHistory(storage, metadataKey, isMetadataHistoryEntry), {
+    entries: [metadataEntry],
     warning: '',
   })
 })
@@ -70,6 +72,10 @@ test('keeps histories separated between local mode and Google accounts', () => {
     getHistoryStorageKey('processing', getHistoryOwner(storage)),
     getHistoryStorageKey('processing', 'google:account-2'),
   )
+
+  storage.setItem('redactly-session', 'account')
+  storage.setItem('redactly-account-id', 'acct-9')
+  assert.equal(getHistoryOwner(storage), 'account:acct-9')
 
   storage.setItem('redactly-session', 'local')
   assert.equal(getHistoryOwner(storage), 'local')
