@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { apiUrl } from './api'
 import {
   Activity, ArrowDownToLine, ArrowRight, Check, CheckCheck,
   ChevronDown, CircleHelp, Clipboard, ClipboardCheck, Cloud, FileCheck2, FileText,
@@ -97,7 +98,7 @@ function App() {
     if (localStorage.getItem('redactly-session') === 'local') return
 
     let active = true
-    fetch('/api/auth/session')
+    fetch(apiUrl('/api/auth/session'), { credentials: 'include' })
       .then(async (response) => {
         if (!response.ok) throw new Error('Could not verify the saved sign-in session.')
         return response.json()
@@ -211,10 +212,11 @@ function App() {
   async function completeGoogleSignIn(credential) {
     setLoginError('')
     try {
-      const response = await fetch('/api/auth/google', {
+      const response = await fetch(apiUrl('/api/auth/google'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ credential }),
+        credentials: 'include',
       })
       const result = await response.json()
       if (!response.ok) throw new Error(result.error || 'Google sign-in failed. Please try again.')
@@ -237,10 +239,11 @@ function App() {
     setError('')
     setRedactedText('')
     try {
-      const response = await fetch('/api/analyze', {
+      const response = await fetch(apiUrl('/api/analyze'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ text, customKeywords: keywords }),
+        credentials: 'include',
       })
       const result = await response.json()
       if (!response.ok) throw new Error(result.error || 'Analysis failed. Please try again.')
@@ -424,7 +427,7 @@ function App() {
   async function signOut() {
     if (localStorage.getItem('redactly-session') === 'google') {
       try {
-        const response = await fetch('/api/auth/logout', { method: 'POST' })
+        const response = await fetch(apiUrl('/api/auth/logout'), { method: 'POST', credentials: 'include' })
         if (!response.ok) throw new Error('Sign out failed.')
       } catch {
         showNotice('Could not securely sign out. Please try again.')

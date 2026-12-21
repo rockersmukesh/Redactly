@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { apiUrl } from './api'
 import {
   AlertTriangle, ArrowDownToLine, ArrowLeft, ArrowRight, CheckCircle2,
   ChevronDown, CircleHelp, Clock3, FileJson2, Globe2, History,
@@ -248,10 +249,11 @@ export default function SecurityScanner({
     setBusy(true)
     setJob({ status: 'running', progress: 5, stage: 'Submitting authorized scan request', completed_steps: [] })
     try {
-      const startResponse = await fetch('/api/security/scan', {
+      const startResponse = await fetch(apiUrl('/api/security/scan'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ url: parsedUrl.origin, authorized, categories, use_firecrawl: useFirecrawl }),
+        credentials: 'include',
       })
       const startPayload = await readApiJson(startResponse, 'starting the scan')
       if (!startResponse.ok) throw new Error(startPayload.error || 'The scan could not be started.')
@@ -259,7 +261,7 @@ export default function SecurityScanner({
 
       for (let attempt = 0; attempt < 100; attempt += 1) {
         await new Promise((resolve) => window.setTimeout(resolve, 600))
-        const statusResponse = await fetch(startPayload.status_url, { cache: 'no-store' })
+        const statusResponse = await fetch(apiUrl(startPayload.status_url), { cache: 'no-store', credentials: 'include' })
         const statusPayload = await readApiJson(statusResponse, 'checking scan progress')
         if (!statusResponse.ok) throw new Error(statusPayload.error || 'The scan status is unavailable.')
         setJob(statusPayload)

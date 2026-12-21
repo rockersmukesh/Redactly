@@ -28,18 +28,21 @@ app = Flask(__name__)
 app.config["SECRET_KEY"] = os.environ.get("FLASK_SECRET_KEY") or secrets.token_urlsafe(32)
 app.config["GOOGLE_CLIENT_ID"] = os.environ.get("GOOGLE_CLIENT_ID") or os.environ.get("VITE_GOOGLE_CLIENT_ID")
 app.config["SESSION_COOKIE_HTTPONLY"] = True
-app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
+app.config["SESSION_COOKIE_SAMESITE"] = "None"
+app.config["SESSION_COOKIE_SECURE"] = bool(os.environ.get("RENDER"))
 app.config["SCANNER_ALLOWED_HOSTS"] = [
     host.strip()
     for host in os.environ.get("SCANNER_ALLOWED_HOSTS", "").split(",")
     if host.strip()
 ]
 app.config["FIRECRAWL_API_KEY"] = os.environ.get("FIRECRAWL_API_KEY", "").strip()
-CORS(
-    app,
-    resources={r"/api/*": {"origins": ["http://127.0.0.1:5173", "http://localhost:5173"]}},
-    supports_credentials=True,
-)
+allowed_origins = [
+    origin.strip()
+    for origin in os.environ.get("ALLOWED_ORIGINS", "").split(",")
+    if origin.strip()
+]
+allowed_origins.extend(["http://127.0.0.1:5173", "http://localhost:5173"])
+CORS(app, resources={r"/api/*": {"origins": list(dict.fromkeys(allowed_origins))}}, supports_credentials=True)
 app.config["MAX_CONTENT_LENGTH"] = 5 * 1024 * 1024
 
 PATTERNS = {
