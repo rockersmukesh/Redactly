@@ -10,12 +10,12 @@ Redactly is a local-first document redaction tool with an additional authorized,
 - Review table with per-item checkboxes and category selection.
 - Selective redaction that preserves all unselected text and punctuation.
 - Original/redacted preview, copy, plain-text download, and configurable replacement labels.
-- `.txt` and selectable-text `.pdf` upload, session-only processing summaries, responsive layout, and dark/light appearance.
+- `.txt` and selectable-text `.pdf` upload, browser-local processing summaries that persist across refreshes, responsive layout, and dark/light appearance.
 - PDF.js page previews with navigation and zoom, side-by-side original/redacted pages, and permanent redacted PDF downloads.
 - PDF text extraction and page rendering happen in the browser; PDF files themselves never reach the Flask analyzer.
 - Flask analyzer bound to `127.0.0.1`; document text is held in memory and is not stored or logged by the application.
 - Authorized website assessments for security headers, TLS, cookies, HTTPS redirects, homepage mixed-content references, and the standard public `robots.txt` and `sitemap.xml` endpoints.
-- Session-only scan history with JSON and PDF assessment reports. The scanner is disabled until exact authorized domains are configured.
+- Browser-local scan history with JSON and PDF assessment reports. The scanner is disabled until exact authorized domains are configured.
 
 ## Technology
 
@@ -94,7 +94,7 @@ The original name and all other unselected content remain unchanged. Identical v
 
 ## Privacy and limitations
 
-PDF text extraction and page rendering are done in the browser with PDF.js; the PDF file itself is not sent to Flask. Only the extracted text is sent to the local Flask process on the same machine for detection. Redacted PDF downloads are rebuilt from rendered page images with the selected areas painted black; this permanently covers the source content but means the output PDF is not text-searchable. Image-only PDFs are not OCR processed. Neither the browser UI nor the Flask app writes original text to persistent storage or application logs. Session history stores only aggregate counts and timestamps in page memory, and is cleared by refreshing or closing the tab. Do not expose the Flask service to a public network.
+PDF text extraction and page rendering are done in the browser with PDF.js; the PDF file itself is not sent to Flask. Only the extracted text is sent to the local Flask process on the same machine for detection. Redacted PDF downloads are rebuilt from rendered page images with the selected areas painted black; this permanently covers the source content but means the output PDF is not text-searchable. Image-only PDFs are not OCR processed. Neither the browser UI nor the Flask app writes original text to persistent storage or application logs. Processing history contains generated labels, timestamps, and aggregate counts only; processing and authorized scan summaries are saved in browser local storage, scoped to the local session or signed-in account. The browser does not save document text, detected values, response bodies, or cookie values. Clearing browser site data removes this history. Do not expose the Flask service to a public network.
 
 Detection is pattern-based and cannot identify every form of sensitive information. PDF support extracts selectable text only; scanned, image-only PDFs are not OCR processed. Phone number patterns are intentionally conservative and may miss uncommon formats. Aadhaar-like detection identifies a 12-digit number pattern only; it does not validate the number. Redaction is not a guarantee of anonymization, and users should inspect output and metadata before sharing.
 

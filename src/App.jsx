@@ -11,6 +11,14 @@ import { extractPdfText } from './pdfText.js'
 import { createRedactedPdf } from './pdfRedaction.js'
 import PdfPagePreview from './PdfPagePreview.jsx'
 import SecurityScanner from './SecurityScanner.jsx'
+import {
+  getHistoryOwner,
+  getHistoryStorageKey,
+  isProcessingHistoryEntry,
+  isSecurityHistoryEntry,
+  loadHistory,
+  saveHistory,
+} from './historyStorage.js'
 
 const DISCLAIMER = 'Redactly helps identify common sensitive information patterns but does not guarantee complete anonymization or legal compliance. Always review the redacted document before sharing.'
 const DEFAULT_REPLACEMENT = '[REDACTED]'
@@ -73,6 +81,8 @@ function App() {
   const [customReplacement, setCustomReplacement] = useState('')
   const [redactedText, setRedactedText] = useState('')
   const [pdfFile, setPdfFile] = useState(null)
+  const [historyOwner, setHistoryOwner] = useState(() => getHistoryOwner(localStorage))
+  const [loadedHistoryOwner, setLoadedHistoryOwner] = useState(null)
   const [history, setHistory] = useState([])
   const [securityHistory, setSecurityHistory] = useState([])
   const [securityResult, setSecurityResult] = useState(null)
@@ -89,6 +99,42 @@ function App() {
   const [loginError, setLoginError] = useState('')
   const [accountName, setAccountName] = useState(() => localStorage.getItem('redactly-account-name') || 'Redactly user')
   const googleInitializedClient = useRef('')
+
+  useEffect(() => {
+    if (!historyOwner) {
+      setHistory([])
+      setSecurityHistory([])
+      setLoadedHistoryOwner(null)
+      return
+    }
+
+    const processing = loadHistory(
+      localStorage,
+      getHistoryStorageKey('processing', historyOwner),
+      isProcessingHistoryEntry,
+    )
+    const security = loadHistory(
+      localStorage,
+      getHistoryStorageKey('security', historyOwner),
+      isSecurityHistoryEntry,
+    )
+    setHistory(processing.entries)
+    setSecurityHistory(security.entries)
+    setLoadedHistoryOwner(historyOwner)
+
+    const warnings = [processing.warning, security.warning].filter(Boolean)
+    if (warnings.length) showNotice(warnings.join(' '))
+  }, [historyOwner])
+
+  useEffect(() => {
+    if (!historyOwner || loadedHistoryOwner !== historyOwner) return
+
+    const warnings = [
+      saveHistory(localStorage, getHistoryStorageKey('processing', historyOwner), history),
+      saveHistory(localStorage, getHistoryStorageKey('security', historyOwner), securityHistory),
+    ].filter(Boolean)
+    if (warnings.length) showNotice(warnings.join(' '))
+  }, [history, historyOwner, loadedHistoryOwner, securityHistory])
 
   useEffect(() => {
     localStorage.setItem('redactly-theme', darkMode ? 'dark' : 'light')
@@ -108,11 +154,15 @@ function App() {
         if (result.authenticated) {
           localStorage.setItem('redactly-session', 'google')
           localStorage.setItem('redactly-account-name', result.user.name)
+          localStorage.setItem('redactly-account-id', result.user.id)
+          setHistoryOwner(`google:${result.user.id}`)
           setAccountName(result.user.name)
           setSignedIn(true)
         } else {
           localStorage.removeItem('redactly-session')
           localStorage.removeItem('redactly-account-name')
+          localStorage.removeItem('redactly-account-id')
+          setHistoryOwner(null)
         }
       })
       .catch(() => {
@@ -120,6 +170,8 @@ function App() {
           setLoginError('Could not verify your saved sign-in. Please try signing in again.')
           localStorage.removeItem('redactly-session')
           localStorage.removeItem('redactly-account-name')
+          localStorage.removeItem('redactly-account-id')
+          setHistoryOwner(null)
         }
       })
       .finally(() => {
@@ -222,6 +274,8 @@ function App() {
       if (!response.ok) throw new Error(result.error || 'Google sign-in failed. Please try again.')
       localStorage.setItem('redactly-session', 'google')
       localStorage.setItem('redactly-account-name', result.user.name)
+      localStorage.setItem('redactly-account-id', result.user.id)
+      setHistoryOwner(`google:${result.user.id}`)
       setAccountName(result.user.name)
       setSignedIn(true)
     } catch (signInError) {
@@ -420,6 +474,7 @@ function App() {
   function continueLocally() {
     localStorage.setItem('redactly-session', 'local')
     localStorage.setItem('redactly-account-name', 'Local session')
+    setHistoryOwner('local')
     setAccountName('Local session')
     setSignedIn(true)
   }
@@ -436,7 +491,10 @@ function App() {
     }
     localStorage.removeItem('redactly-session')
     localStorage.removeItem('redactly-account-name')
+    localStorage.removeItem('redactly-account-id')
+    setHistoryOwner(null)
     setAccountName('Redactly user')
+    setHistory([])
     setSecurityHistory([])
     setSecurityResult(null)
     setSignedIn(false)
@@ -788,7 +846,7 @@ function App() {
 
               <div className="section-title-row"><div><h2>Workspace overview</h2><p>Your privacy activity, for this session.</p></div><span className="session-tag"><span className="status-dot" /> Session only</span></div>
               <div className="stats-grid">
-                <StatCard icon={FileText} label="Documents processed" value={history.length} note="This session" tone="blue" />
+                <StatCard icon={FileText} label="Documents processed" value={history.length} note="Saved in this browser" tone="blue" />
                 <StatCard icon={ScanSearch} label="Sensitive items found" value={totalDetected} note="Across all documents" tone="violet" />
                 <StatCard icon={ShieldCheck} label="Items redacted" value={totalRedacted} note="Reviewed by you" tone="green" />
                 <StatCard icon={Activity} label="Current status" value={redactedText ? 'Protected' : text ? 'In progress' : 'Ready'} note="Workspace status" tone="amber" />
@@ -796,8 +854,8 @@ function App() {
 
               <div className="dashboard-lower">
                 <section className="recent-card">
-                  <div className="card-heading"><div><h3>Recent activity</h3><p>Processing summaries kept in this tab only.</p></div><button className="text-button" onClick={() => navigate('history')}>View history <ArrowRight size={14} /></button></div>
-                  {history.length ? <div className="recent-list">{history.slice(0, 3).map((item, index) => <div className="recent-row" key={`${item.date}-${index}`}><div className="recent-doc-icon"><FileText size={16} /></div><div className="recent-info"><strong>{item.name}</strong><small>{new Date(item.date).toLocaleString()} · {item.detected} found</small></div><span className="complete-badge"><Check size={13} /> Complete</span></div>)}</div> : <div className="empty-activity"><div className="empty-activity-icon"><ClipboardCheck size={21} /></div><strong>Nothing processed yet</strong><p>Your session summaries will appear here after your first redaction.</p><button className="text-button" onClick={() => navigate('redact')}>Get started <ArrowRight size={14} /></button></div>}
+                  <div className="card-heading"><div><h3>Recent activity</h3><p>Privacy-safe summaries are saved in this browser.</p></div><button className="text-button" onClick={() => navigate('history')}>View history <ArrowRight size={14} /></button></div>
+                  {history.length ? <div className="recent-list">{history.slice(0, 3).map((item, index) => <div className="recent-row" key={`${item.date}-${index}`}><div className="recent-doc-icon"><FileText size={16} /></div><div className="recent-info"><strong>{item.name}</strong><small>{new Date(item.date).toLocaleString()} · {item.detected} found</small></div><span className="complete-badge"><Check size={13} /> Complete</span></div>)}</div> : <div className="empty-activity"><div className="empty-activity-icon"><ClipboardCheck size={21} /></div><strong>Nothing processed yet</strong><p>Your summaries will appear here after your first redaction.</p><button className="text-button" onClick={() => navigate('redact')}>Get started <ArrowRight size={14} /></button></div>}
                 </section>
                 <section className="quick-card">
                   <div className="quick-top"><div className="quick-icon"><Sparkles size={18} /></div><span>SMART DETECTION</span></div>
@@ -815,10 +873,10 @@ function App() {
             <section className="page-section">
               <div className="page-heading">
                 <div className="eyebrow"><span className="eyebrow-line" /> SESSION ACTIVITY</div>
-                <h1>Processing history</h1><p>Review summaries from this browser session. Original document contents are never stored.</p>
+                <h1>Processing history</h1><p>Review summaries saved in this browser. Original document contents are never stored.</p>
               </div>
               <div className="history-card">
-                <div className="history-head"><div><h2>Recent documents</h2><p>Session-only summaries · Cleared when you close or refresh this tab</p></div><span className="session-tag"><span className="status-dot" /> Private session</span></div>
+                <div className="history-head"><div><h2>Recent documents</h2><p>Browser-local summaries · Removed if you clear this browser’s site data</p></div><span className="session-tag"><span className="status-dot" /> Private to this browser</span></div>
                 {history.length ? <div className="table-scroll"><table className="history-table"><thead><tr><th>Document</th><th>Date processed</th><th>Detected</th><th>Redacted</th><th>Status</th></tr></thead><tbody>{history.map((item, index) => <tr key={`${item.date}-${index}`}><td><span className="history-document"><FileText size={16} />{item.name}</span></td><td>{new Date(item.date).toLocaleString()}</td><td>{item.detected}</td><td>{item.redacted}</td><td><span className="row-status status-redacted"><i /> Complete</span></td></tr>)}</tbody></table></div> : <div className="history-empty"><div className="empty-activity-icon"><History size={22} /></div><h3>No activity yet</h3><p>Once you redact a document, its privacy-safe summary will show up here.</p><button className="button button-primary" onClick={() => navigate('redact')}><ScanSearch size={15} /> Redact a document</button></div>}
               </div>
               <div className="history-note"><LockKeyhole size={16} /><span><strong>Privacy by design</strong> History contains counts and timestamps only — never document text or sensitive values.</span></div>
@@ -847,10 +905,10 @@ function App() {
               <section className="privacy-banner"><div className="privacy-banner-icon"><LockKeyhole size={24} /></div><div><strong>Local-first by design</strong><p>Your document is sent only to the local Flask service running on your own computer for pattern analysis. It is not sent to a remote server or third-party AI.</p></div></section>
               <div className="policy-list">
                 <article><span className="policy-number">01</span><div><h2>What happens to document content?</h2><p>When you analyze text, your browser sends it to the Flask API listening on <code>127.0.0.1</code> on this machine. The service processes it in memory and returns match locations. It does not write document text to files, a database, or application logs.</p></div></article>
-                <article><span className="policy-number">02</span><div><h2>What stays in this browser session?</h2><p>Document text, detected results, selections, and redacted output stay in the current page’s memory. Processing history keeps only timestamps and aggregate counts. Reloading or closing the tab clears this session data.</p></div></article>
+                <article><span className="policy-number">02</span><div><h2>What stays in this browser?</h2><p>Document text, detected results, selections, and redacted output stay in the current page’s memory. Processing history keeps only timestamps and aggregate counts in browser storage, scoped to the current local session or signed-in account. Document contents are never saved there. Clearing this site’s browser data removes the saved history.</p></div></article>
                 <article><span className="policy-number">03</span><div><h2>Files and downloads</h2><p>Text files are read by your browser. PDF text is extracted locally in your browser, then analyzed by the local service; image-only PDFs are not OCR processed. A download is created by your browser only when you choose to save redacted text, a flattened PDF, or a security assessment report. No document is uploaded to cloud storage.</p></div></article>
                 <article><span className="policy-number">04</span><div><h2>Limits and your responsibility</h2><p>Pattern detection can miss sensitive information or flag something incorrectly. Redaction removes only the detected occurrences you select. Review the final document carefully before sharing, and do not rely on this tool as a legal compliance guarantee.</p></div></article>
-                <article><span className="policy-number">05</span><div><h2>Website Security Scanner</h2><p>The scanner is disabled until exact authorized public hostnames are configured by the local operator. The standard assessment makes at most six passive GET requests, with a 512 KiB response limit, to the homepage and standard public metadata endpoints. An optional Firecrawl page map is off by default and requires your per-scan consent; it sends the verified site origin to Firecrawl, which processes public site data and may use credits. Redactly then checks at most four additional pages on the exact same hostname using its safety-checked local client. Firecrawl's privacy and retention terms apply. Neither mode authenticates, submits forms, follows cross-host or HTTPS-to-HTTP redirects, or probes sensitive file paths. Response bodies, page URLs, and cookie values are not retained in scan results or reports. Scan summaries remain in browser memory and the local Flask process for up to 15 minutes to support progress polling; Redactly does not write scan summaries to local disk.</p></div></article>
+                <article><span className="policy-number">05</span><div><h2>Website Security Scanner</h2><p>The scanner is disabled until exact authorized public hostnames are configured by the local operator. The standard assessment makes at most six passive GET requests, with a 512 KiB response limit, to the homepage and standard public metadata endpoints. An optional Firecrawl page map is off by default and requires your per-scan consent; it sends the verified site origin to Firecrawl, which processes public site data and may use credits. Redactly then checks at most four additional pages on the exact same hostname using its safety-checked local client. Firecrawl's privacy and retention terms apply. Neither mode authenticates, submits forms, follows cross-host or HTTPS-to-HTTP redirects, or probes sensitive file paths. Response bodies, page URLs, and cookie values are not retained in scan results or reports. Scan summaries are saved in this browser’s local storage; the local Flask process keeps job results for up to 15 minutes for progress polling. Clearing browser site data removes locally saved summaries.</p></div></article>
               </div>
               <div className="disclaimer"><Info size={15} /><p>{DISCLAIMER}</p></div>
             </section>

@@ -330,7 +330,7 @@ export default function SecurityScanner({
         <div className="page-heading scanner-heading">
           <div className="eyebrow"><span className="eyebrow-line" /> SESSION ACTIVITY</div>
           <h1>Scan History</h1>
-          <p>Assessment summaries are kept in this tab only and disappear when it is refreshed.</p>
+          <p>Assessment summaries are saved in this browser and remain available after refresh.</p>
         </div>
         <div className="scanner-card scanner-history-card">
           {history.length ? (
@@ -356,12 +356,12 @@ export default function SecurityScanner({
             <div className="scanner-empty">
               <div className="scanner-icon"><History size={22} /></div>
               <h2>No security scans yet</h2>
-              <p>Completed assessment summaries will appear here for this browser session.</p>
+              <p>Completed assessment summaries will appear here and remain available after refresh.</p>
               <button className="button button-primary" onClick={() => onNavigate('security')}>Open Website Security Scanner</button>
             </div>
           )}
         </div>
-        <div className="scanner-privacy-note"><LockKeyhole size={15} /> Scan history is in page memory; the local service keeps summaries for up to 15 minutes. Response bodies and cookie values are not retained.</div>
+        <div className="scanner-privacy-note"><LockKeyhole size={15} /> Scan summaries are stored in this browser only. The local service keeps job results for up to 15 minutes; response bodies and cookie values are not retained.</div>
       </section>
     )
   }
