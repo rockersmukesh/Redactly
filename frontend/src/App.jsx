@@ -1,5 +1,5 @@
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react'
-import { apiUrl } from './lib/api'
+import { apiUrl, readApiJson } from './lib/api'
 import {
   Activity, ArrowDownToLine, ArrowRight, Check, CheckCheck,
   ChevronDown, CircleHelp, Clipboard, ClipboardCheck, Cloud, Eraser, Eye, EyeOff, FileCheck2, FileText,
@@ -154,7 +154,7 @@ function App() {
     fetch(apiUrl('/api/auth/session'), { credentials: 'include' })
       .then(async (response) => {
         if (!response.ok) throw new Error('Could not verify the saved sign-in session.')
-        return response.json()
+        return readApiJson(response)
       })
       .then((result) => {
         if (!active) return
@@ -288,7 +288,7 @@ function App() {
         body: JSON.stringify({ credential }),
         credentials: 'include',
       })
-      const result = await response.json()
+      const result = await readApiJson(response)
       if (!response.ok) throw new Error(result.error || 'Google sign-in failed. Please try again.')
       localStorage.setItem('redactly-session', 'google')
       localStorage.setItem('redactly-account-name', result.user.name)
@@ -326,7 +326,7 @@ function App() {
         body: JSON.stringify({ text, customKeywords: activeKeywords }),
         credentials: 'include',
       })
-      const result = await response.json()
+      const result = await readApiJson(response)
       if (!response.ok) throw new Error(result.error || 'Analysis failed. Please try again.')
       setMatches(result.matches)
       setSelected(result.matches.map((item) => item.id))
@@ -587,7 +587,7 @@ function App() {
         body: JSON.stringify(payload),
         credentials: 'include',
       })
-      const result = await response.json()
+      const result = await readApiJson(response)
       if (!response.ok) throw new Error(result.error || 'Authentication failed. Please try again.')
       localStorage.setItem('redactly-session', 'account')
       localStorage.setItem('redactly-account-name', result.user.name)
