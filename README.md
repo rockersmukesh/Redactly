@@ -38,6 +38,39 @@ Redactly is a local-first document redaction tool with a 100% client-side **Meta
 - Python 3.9 or newer
 - Node.js 20 or newer and npm (required by the PDF.js version)
 
+## Project Structure
+
+```text
+Redactly/
+├── frontend/
+│   ├── public/images/
+│   ├── src/
+│   │   ├── components/    # MetadataCleaner.jsx, PdfPagePreview.jsx
+│   │   ├── lib/           # api, metadataCleaner, sourceFingerprints, pdf*, redaction, historyStorage
+│   │   ├── App.jsx
+│   │   ├── main.jsx
+│   │   └── styles.css
+│   ├── tests/             # Frontend Node unit tests
+│   ├── index.html
+│   ├── package.json
+│   ├── postcss.config.js
+│   ├── tailwind.config.js
+│   ├── vercel.json
+│   └── vite.config.js
+├── backend/
+│   ├── server/
+│   │   ├── __init__.py
+│   │   ├── app.py
+│   │   └── db.py
+│   ├── tests/             # Backend Python unittest suite
+│   └── requirements.txt
+├── samples/               # Demo files for Metadata Cleaner & Source Detector
+├── .env.example
+├── package.json           # Root convenience scripts forwarding to frontend/
+├── render.yaml
+└── README.md
+```
+
 ## Installation
 
 From the project directory, create and activate a Python virtual environment (recommended), then install backend dependencies:
@@ -45,30 +78,33 @@ From the project directory, create and activate a Python virtual environment (re
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
-python -m pip install -r requirements.txt
+python -m pip install -r backend\requirements.txt
 ```
 
 Install frontend dependencies:
 
 ```powershell
-npm install
+npm --prefix frontend install
 ```
 
 ## Run the application
 
 Open two terminals in the project directory.
 
-Terminal 1 — local analyzer:
+Terminal 1 — backend server (`backend/`):
 
 ```powershell
+cd backend
 python -m server.app
 ```
 
-Terminal 2 — React development server:
+Terminal 2 — frontend dev server (`frontend/`):
 
 ```powershell
 npm run dev
 ```
+
+*(or `cd frontend; npm run dev`)*
 
 Open the local URL printed by Vite (normally `http://localhost:5173`). Vite proxies `/api` requests to Flask on `127.0.0.1:5000`. The Flask API can be checked at `http://127.0.0.1:5000/api/health`.
 
@@ -130,6 +166,6 @@ Run frontend tests, backend detection tests, and a production build with:
 
 ```powershell
 npm test
-python -m unittest discover -s tests -v
+python -m unittest discover -s backend/tests -t backend -v
 npm run build
 ```

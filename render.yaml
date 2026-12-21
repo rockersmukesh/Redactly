@@ -2,6 +2,7 @@ services:
   - type: web
     name: redactly-backend
     runtime: python
+    rootDir: backend
     plan: free
     buildCommand: pip install -r requirements.txt
     startCommand: gunicorn server.app:app --bind 0.0.0.0:$PORT

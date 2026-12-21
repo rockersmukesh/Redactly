@@ -1,15 +1,15 @@
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react'
-import { apiUrl } from './api'
+import { apiUrl } from './lib/api'
 import {
   Activity, ArrowDownToLine, ArrowRight, Check, CheckCheck,
   ChevronDown, CircleHelp, Clipboard, ClipboardCheck, Cloud, Eraser, Eye, EyeOff, FileCheck2, FileText,
   Fingerprint, History, Info, LockKeyhole, LogIn, LogOut, Mail, Menu, Moon, Phone, Plus, ScanSearch,
   Shield, ShieldCheck, Sparkles, Sun, Trash2, Upload, UserPlus, X,
 } from 'lucide-react'
-import { applyRedactions, smartReplacementForMatch } from './redaction.js'
-import { extractPdfText } from './pdfText.js'
-import { createRedactedPdf } from './pdfRedaction.js'
-import PdfPagePreview from './PdfPagePreview.jsx'
+import { applyRedactions, smartReplacementForMatch } from './lib/redaction.js'
+import { extractPdfText } from './lib/pdfText.js'
+import { createRedactedPdf } from './lib/pdfRedaction.js'
+import PdfPagePreview from './components/PdfPagePreview.jsx'
 import {
   getHistoryOwner,
   getHistoryStorageKey,
@@ -17,9 +17,9 @@ import {
   isProcessingHistoryEntry,
   loadHistory,
   saveHistory,
-} from './historyStorage.js'
+} from './lib/historyStorage.js'
 
-const MetadataCleaner = lazy(() => import('./MetadataCleaner.jsx'))
+const MetadataCleaner = lazy(() => import('./components/MetadataCleaner.jsx'))
 
 const DISCLAIMER = 'Redactly helps identify common sensitive information patterns but does not guarantee complete anonymization or legal compliance. Always review the redacted document before sharing.'
 const DEFAULT_REPLACEMENT = 'smart'

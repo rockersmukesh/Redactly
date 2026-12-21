@@ -9,9 +9,9 @@ import {
   scanFileBytes,
   scanTextString,
   verifyCleanResult,
-} from '../src/metadataCleaner.js'
+} from '../src/lib/metadataCleaner.js'
 
-const SAMPLES = path.resolve('samples')
+const SAMPLES = path.resolve('../samples')
 
 test('makeCleanedFilename appends -cleaned before extension', () => {
   assert.equal(makeCleanedFilename('report.docx'), 'report-cleaned.docx')

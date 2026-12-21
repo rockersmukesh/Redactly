@@ -7,9 +7,9 @@ import {
   detectSource,
   formatSourceSummary,
 } from '../src/lib/sourceFingerprints.js'
-import { cleanFileBytes, scanFileBytes } from '../src/metadataCleaner.js'
+import { cleanFileBytes, scanFileBytes } from '../src/lib/metadataCleaner.js'
 
-const SAMPLES = path.resolve('samples')
+const SAMPLES = path.resolve('../samples')
 
 test('sourceFingerprints includes all required tools, libraries, websites, and devices', () => {
   const names = SOURCE_FINGERPRINTS.map((f) => f.name.toLowerCase()).join(' | ')

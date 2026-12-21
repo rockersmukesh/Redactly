@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { ChevronLeft, ChevronRight, FileText, Minus, Plus, ShieldCheck } from 'lucide-react'
-import { renderPdfPage } from './pdfRedaction.js'
+import { renderPdfPage } from '../lib/pdfRedaction.js'
 
 export default function PdfPagePreview({
   pdfFile,

@@ -7,7 +7,7 @@ import {
   isProcessingHistoryEntry,
   loadHistory,
   saveHistory,
-} from '../src/historyStorage.js'
+} from '../src/lib/historyStorage.js'
 
 function createStorage(initial = {}) {
   const values = new Map(Object.entries(initial))

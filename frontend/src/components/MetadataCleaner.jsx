@@ -11,8 +11,8 @@ import {
   makeCleanedFilename,
   scanFileBytes,
   verifyCleanResult,
-} from './metadataCleaner.js'
-import { formatSourceSummary } from './lib/sourceFingerprints.js'
+} from '../lib/metadataCleaner.js'
+import { formatSourceSummary } from '../lib/sourceFingerprints.js'
 
 const RISK_ORDER = { high: 0, medium: 1, low: 2 }
 

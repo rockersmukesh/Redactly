@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { applyRedactions, smartReplacementForMatch } from '../src/redaction.js'
+import { applyRedactions, smartReplacementForMatch } from '../src/lib/redaction.js'
 
 test('redacts only selected matches and preserves all other text', () => {
   const source = 'Hi alex@example.com; phone 9876543210.'

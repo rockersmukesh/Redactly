@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { drawPdfRedactions, getPageRedactionSegments } from '../src/pdfGeometry.js'
+import { drawPdfRedactions, getPageRedactionSegments } from '../src/lib/pdfGeometry.js'
 
 test('maps selected matches to the text items and offsets they overlap', () => {
   const pageLayout = {

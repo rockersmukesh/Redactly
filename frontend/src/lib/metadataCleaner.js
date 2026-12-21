@@ -1,4 +1,4 @@
-import { detectSource } from './lib/sourceFingerprints.js'
+import { detectSource } from './sourceFingerprints.js'
 
 const OFFICE_MIME = {
   docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
